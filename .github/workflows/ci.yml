@@ -8,16 +8,19 @@ on:
   schedule:
     - cron: "0 6 * * 1"
 
+env:
+  FORCE_JAVASCRIPT_ACTIONS_TO_NODE24: "true"
+
 jobs:
   offline-pr-checks:
     if: github.event_name != 'schedule'
     runs-on: ubuntu-latest
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@v5
 
       - name: Set up Python
-        uses: actions/setup-python@v5
+        uses: actions/setup-python@v6
         with:
           python-version: "3.11"
 
@@ -45,17 +48,17 @@ jobs:
         env:
           PYTHONPATH: "."
           YOUTUBE_API_KEY: ""
-        run: pytest -v
+        run: python -m pytest -v
 
   scheduled-live-quota-check:
     if: github.event_name == 'schedule'
     runs-on: ubuntu-latest
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@v5
 
       - name: Set up Python
-        uses: actions/setup-python@v5
+        uses: actions/setup-python@v6
         with:
           python-version: "3.11"
 
@@ -68,4 +71,4 @@ jobs:
         env:
           PYTHONPATH: "."
           VIDORA_SCHEDULED_QUOTA_CAP: "50"
-        run: pytest -k "test_preflight_and_usage_accounting" -v
+        run: python -m pytest -k "test_preflight_and_usage_accounting" -v

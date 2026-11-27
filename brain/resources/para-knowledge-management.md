@@ -84,7 +84,7 @@ Architecture or implementation consequences.
 Tests and facts to verify.
 
 ## Related notes
-- [[another-note]]
+- `another-note` (wikilink to a related note stem)
 ```
 
 Use kebab-case filenames that match wikilinks. One note should have one primary purpose; split topics when they have independent lifecycles.

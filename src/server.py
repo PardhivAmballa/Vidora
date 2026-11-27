@@ -1117,6 +1117,27 @@ async def handle_call_tool(
                         f"Excluded {video_id} because its duration could not be confirmed."
                     )
                     continue
+                dur_seconds = int(round(dur_mins * 60))
+                topic_requests_shorts = "#shorts" in topic.lower() or "shorts" in topic.lower().split()
+                if not topic_requests_shorts:
+                    title_lower = str(candidate.get("title") or "").lower()
+                    desc_lower = str(candidate.get("description") or "").lower()
+                    tags_lower = [
+                        str(tag).strip().lower()
+                        for tag in (candidate.get("tags") or [])
+                        if isinstance(tag, str)
+                    ]
+                    is_short = (
+                        dur_seconds < 120
+                        or "#shorts" in title_lower
+                        or "#shorts" in desc_lower
+                        or any(tag in {"shorts", "#shorts"} for tag in tags_lower)
+                    )
+                    if is_short:
+                        unmet_notes.append(
+                            f"Excluded {video_id} because YouTube Shorts and clips under 120 seconds are filtered out."
+                        )
+                        continue
                 if max_video_len is not None and dur_mins > max_video_len:
                     unmet_notes.append(
                         f"Excluded {video_id} due to max_video_length_minutes={max_video_len}."

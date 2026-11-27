@@ -88,3 +88,126 @@ def test_needs_browser_authorization_detection(monkeypatch: pytest.MonkeyPatch):
         lambda *a, **kw: (_ for _ in ()).throw(RuntimeError("missing token")),
     )
     assert needs_browser_authorization() is True
+
+
+def test_demo_runner_uses_mit_lecture_seeds_and_offline_fixtures(monkeypatch: pytest.MonkeyPatch):
+    from src.demo_runner import (
+        DEFAULT_PLAYLIST_TOPIC,
+        DemoRunner,
+        LINK_INPUTS,
+        SEED_VIDEO_IDS,
+    )
+    from src.quota import QuotaAndCacheService
+    import src.server as server_mod
+
+    assert SEED_VIDEO_IDS == ("cQP8WApzIQQ", "gA4YXUJX7t8")
+    assert LINK_INPUTS == (
+        "https://www.youtube.com/watch?v=cQP8WApzIQQ",
+        "https://www.youtube.com/watch?v=gA4YXUJX7t8",
+    )
+    assert DEFAULT_PLAYLIST_TOPIC == "Distributed Systems and Operating Systems Lectures"
+
+    class _LectureStubProvider:
+        def extract_video_id(self, value: str) -> str:
+            for vid in ("cQP8WApzIQQ", "gA4YXUJX7t8"):
+                if vid in value:
+                    return vid
+            return value
+
+        def get_video_metadata(self, video_id: str):
+            catalog = {
+                "cQP8WApzIQQ": {
+                    "video_id": "cQP8WApzIQQ",
+                    "title": "MIT 6.824 Lecture 1: Introduction",
+                    "description": "Distributed Systems introduction and MapReduce.",
+                    "channel_id": "UC_MIT_6824",
+                    "channel_title": "MIT 6.824",
+                    "duration": "PT55M00S",
+                    "default_language": "en",
+                    "tags": ["distributed systems", "mit"],
+                },
+                "gA4YXUJX7t8": {
+                    "video_id": "gA4YXUJX7t8",
+                    "title": "MIT 6.824 Lecture 2: RPC and Threads",
+                    "description": "Go threads, RPC, and distributed systems.",
+                    "channel_id": "UC_MIT_6824",
+                    "channel_title": "MIT 6.824",
+                    "duration": "PT58M00S",
+                    "default_language": "en",
+                    "tags": ["rpc", "threads", "distributed systems"],
+                },
+            }
+            return catalog.get(video_id, catalog["cQP8WApzIQQ"])
+
+        def search_candidate_videos(self, query: str, max_results: int = 10):
+            return [
+                {
+                    "video_id": "short123456",
+                    "title": "Quick RPC #shorts",
+                    "description": "Short clip #shorts",
+                    "channel_title": "ShortsChannel",
+                    "duration": "PT25S",
+                    "default_language": "en",
+                },
+                {
+                    "video_id": "cQP8WApzIQQ",
+                    "title": "MIT 6.824 Lecture 1: Introduction",
+                    "description": "Distributed Systems introduction and MapReduce.",
+                    "channel_title": "MIT 6.824",
+                    "duration": "PT55M00S",
+                    "default_language": "en",
+                },
+            ]
+
+        def get_channel_metadata(self, channel_identifier: str):
+            return {
+                "channel_id": "UC_x5XG1OV2P6uZZ5FSM9Ttw",
+                "title": "Google for Developers",
+                "description": "Developer lectures and tutorials.",
+            }
+
+        def search_candidate_channels(self, query: str, max_results: int = 10):
+            return [
+                {
+                    "channel_id": "UC_MIT_6824",
+                    "title": "MIT 6.824: Distributed Systems",
+                    "description": "Engineering lectures on distributed systems.",
+                }
+            ]
+
+        def check_authorization(self, write: bool = False):
+            return None
+
+        def get_user_liked_videos(self):
+            return [self.get_video_metadata("cQP8WApzIQQ")]
+
+        def get_user_subscriptions(self):
+            return [{"channel_id": "UC_MIT_6824", "title": "MIT 6.824", "description": "Lectures"}]
+
+        def get_user_playlists(self, include_videos: bool = True):
+            return []
+
+    runner = DemoRunner(Path("."), SecretRedactor())
+    runner._provider = _LectureStubProvider()
+    runner._quota = QuotaAndCacheService(db_path=":memory:")
+    server_mod.configure_services(provider=runner._provider, quota_service=runner._quota)
+
+    runner.run_links()
+    runner.run_oauth_checks(confirm_playlist=False)
+    runner.close()
+
+    checks = runner.report["checks"]
+    sim_video_checks = [c for c in checks if c["name"] == "get_similar_videos"]
+    assert len(sim_video_checks) == 2
+    assert sim_video_checks[0]["output"]["source_video_id"] == "cQP8WApzIQQ"
+    assert sim_video_checks[1]["output"]["source_video_id"] == "gA4YXUJX7t8"
+
+    preview_check = next(c for c in checks if c["name"] == "playlist_proposal_preview")
+    assert preview_check["status"] == "awaiting_confirmation"
+    assert preview_check["input"]["topic"] == DEFAULT_PLAYLIST_TOPIC
+    assert preview_check["input"]["total_duration_minutes"] == 90
+    assert preview_check["input"]["max_video_length_minutes"] == 60
+    assert preview_check["input"]["language"] == "en"
+    selected_ids = [v["video_id"] for v in preview_check["output"]["proposal"]["selected_videos"]]
+    assert selected_ids == ["cQP8WApzIQQ"]
+    assert "short123456" not in selected_ids

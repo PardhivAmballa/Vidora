@@ -15,11 +15,12 @@ from typing import Any, Dict, Iterable, List, Mapping, Optional, Sequence
 
 ROOT = Path(__file__).resolve().parents[1]
 LINK_INPUTS = (
-    "https://www.youtube.com/watch?v=jNQXAC9IVRw",
-    "https://www.youtube.com/watch?v=aqz-KE-bpKQ",
+    "https://www.youtube.com/watch?v=cQP8WApzIQQ",
+    "https://www.youtube.com/watch?v=gA4YXUJX7t8",
 )
 CHANNEL_INPUT = "https://www.youtube.com/@GoogleDevelopers"
-SEED_VIDEO_IDS = ("jNQXAC9IVRw", "aqz-KE-bpKQ")
+SEED_VIDEO_IDS = ("cQP8WApzIQQ", "gA4YXUJX7t8")
+DEFAULT_PLAYLIST_TOPIC = "Distributed Systems and Operating Systems Lectures"
 SENSITIVE_NAME_PATTERN = re.compile(
     r"(?:api.?key|client.?secret|access.?token|refresh.?token|credential|password)",
     re.IGNORECASE,
@@ -518,11 +519,11 @@ class DemoRunner:
                     }
                 )
 
-        topic = " ".join(seed_titles).strip() or "educational video"
+        topic = DEFAULT_PLAYLIST_TOPIC
         preview_args = {
             "topic": topic[:180],
-            "total_duration_minutes": 30,
-            "max_video_length_minutes": 20,
+            "total_duration_minutes": 90,
+            "max_video_length_minutes": 60,
             "language": "en",
             "confirmed": False,
         }
@@ -602,8 +603,8 @@ class DemoRunner:
             else:
                 conf_args = {
                     "topic": topic[:180],
-                    "total_duration_minutes": 30,
-                    "max_video_length_minutes": 20,
+                    "total_duration_minutes": 90,
+                    "max_video_length_minutes": 60,
                     "language": "en",
                     "confirmed": True,
                     "proposal_id": proposal_id,
@@ -620,8 +621,8 @@ class DemoRunner:
                         "functional_requirement": "FR-5 (Confirmed Creation)",
                         "input": {
                             "topic": topic[:180],
-                            "total_duration_minutes": 30,
-                            "max_video_length_minutes": 20,
+                            "total_duration_minutes": 90,
+                            "max_video_length_minutes": 60,
                             "language": "en",
                             "confirmed": True,
                             "proposal_id": "[omitted]",

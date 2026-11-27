@@ -63,7 +63,7 @@ Tests, metrics, review evidence, and rollout checks.
 - Issue: #...
 - PR: #...
 - Tests: ...
-- Skill: [[video-to-playlist]]
+- Skill: `video-to-playlist`
 ```
 
 Use explicit status and ISO 8601 dates. “Proposed” is not an approved production commitment.
@@ -89,7 +89,7 @@ For FR-5, evidence could include the SRS requirement, an issue for the planner a
 |---|---|---|---|---|---|---|
 | FR-1 | TBD | TBD | similarity unit/system | optional | [[cosine-similarity-tfidf]] | TBD |
 | FR-3 | TBD | TBD | authorised-library integration | optional | [[oauth2-token-lifecycle]] | TBD |
-| FR-5 | TBD | TBD | duration/confirmation/system | [[video-to-playlist]] | [[playlist-constraint-algorithm]] | TBD |
+| FR-5 | TBD | TBD | duration/confirmation/system | `video-to-playlist` | [[playlist-constraint-algorithm]] | TBD |
 | NFR-1 | TBD | TBD | budget guard | optional | [[youtube-api-quotas]] | TBD |
 | NFR-2 | TBD | TBD | offline fixture suite | optional | [[sqlite-fixture-caching]] | TBD |
 

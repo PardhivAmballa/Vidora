@@ -77,6 +77,8 @@ Tests use mocks and fixtures and do not require live YouTube API credentials or 
 
 ## Evaluator Demo & Logs
 
-Run `run_vidora_demo.cmd` on Windows to choose an offline test, live discovery, OAuth, or full-demo mode. The same runner is available directly with `python -m src.demo_runner --offline`, `--links`, `--oauth-checks`, or `--all`; add `--authorize` only when you want to open the local OAuth browser flow. Recommendations and library checks require a valid OAuth grant. A browser authorization is normally needed only once, or again after a refresh token expires or is revoked.
+Run `run_vidora_demo.cmd` on Windows to choose an offline test, live discovery, OAuth, or full-demo mode. The same runner is available directly with `python -m src.demo_runner --offline`, `--links`, `--oauth-checks`, or `--all`; add `--authorize` only when you want to open the local OAuth browser flow, and `--confirm-playlist` to execute the two-step playlist creation flow. Recommendations and library checks require a valid OAuth grant. A browser authorization is normally needed only once, or again after a refresh token expires or is revoked.
 
-The runner writes a timestamped JSON report under `logs/` by default (or use `--output logs\my-report.json`). Reports are sanitized and the `logs/` directory and local CMD launcher are git-ignored. Playlist preview checks remain unconfirmed and never create or modify a YouTube playlist.
+Default live demo seed examples use two MIT 6.824 Distributed Systems lectures (`https://www.youtube.com/watch?v=cQP8WApzIQQ` and `https://www.youtube.com/watch?v=gA4YXUJX7t8`) and the playlist topic `"Distributed Systems and Operating Systems Lectures"` (`90` minutes total, `60` minutes max per video, English).
+
+The runner writes a timestamped JSON report under `logs/` by default (or use `--output logs\my-report.json`). Reports are sanitized and the `logs/` directory and local CMD launcher are git-ignored. Playlist preview checks remain unconfirmed (`confirmed=False`) by default and never create or modify a YouTube playlist unless `--confirm-playlist` is explicitly passed.

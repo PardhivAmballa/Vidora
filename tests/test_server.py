@@ -435,6 +435,55 @@ def test_playlist_proposal_reports_duration_constraints_and_formatted_output():
     assert any("max_video_length_minutes=20" in note for note in proposal["constraint_notes"])
 
 
+def test_playlist_proposal_excludes_shorts_and_ultra_short_clips():
+    class _ShortsStubProvider(_StubProvider):
+        def search_candidate_videos(self, query: str, max_results: int = 10):
+            return [
+                {
+                    "video_id": "short000001",
+                    "title": "Distributed Systems #shorts",
+                    "description": "Quick 20s clip",
+                    "duration": "PT20S",
+                    "default_language": "en",
+                },
+                {
+                    "video_id": "short000002",
+                    "title": "Tiny Raft overview",
+                    "description": "Under 2 minutes",
+                    "duration": "PT90S",
+                    "default_language": "en",
+                },
+                {
+                    "video_id": "cQP8WApzIQQ",
+                    "title": "MIT 6.824 Lecture 1: Introduction",
+                    "description": "Full distributed systems lecture",
+                    "duration": "PT55M00S",
+                    "default_language": "en",
+                },
+            ]
+
+    server_mod._pending_proposals.clear()
+    server_mod.configure_services(
+        provider=_ShortsStubProvider(),
+        quota_service=QuotaAndCacheService(daily_limit=1000, safety_reserve=100),
+    )
+    response = asyncio.run(
+        server_mod.handle_call_tool(
+            "create_constrained_playlist",
+            {
+                "topic": "Distributed Systems and Operating Systems Lectures",
+                "total_duration_minutes": 90,
+                "max_video_length_minutes": 60,
+                "language": "en",
+            },
+        )
+    )
+    proposal = json.loads(response[0].text)["proposal"]
+    assert [v["video_id"] for v in proposal["selected_videos"]] == ["cQP8WApzIQQ"]
+    assert any("short000001" in note and "filtered out" in note for note in proposal["constraint_notes"])
+    assert any("short000002" in note and "filtered out" in note for note in proposal["constraint_notes"])
+
+
 def test_playlist_confirmation_rejects_replayed_and_expired_proposals(monkeypatch):
     server_mod._pending_proposals.clear()
     server_mod.configure_services(

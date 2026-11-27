@@ -59,6 +59,6 @@ This project note tracks the design work for Stage 2 after completing the Stage 
 
 ## Related notes
 
-- [[projects/]]
-- [[resources/]]
+- `projects/`
+- `resources/`
 - [[log|Activity Log]]
