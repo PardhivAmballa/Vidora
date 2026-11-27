@@ -1,11 +1,10 @@
-# Agent Guidelines for YouTube MCP Server (Python)
+# Vidora Repository Agent Guidelines
 
-## Overview
-This repository contains the Python backend implementation for the YouTube Video Intelligence Model Context Protocol (MCP) Server. All AI-assisted development must adhere to the shared AI-Assisted SDLC guidelines.
+## Project Overview
+Vidora is a Model Context Protocol (MCP) server built around the official YouTube Data API v3, local TF-IDF metadata similarity, quota/cache accounting, and a PARA-structured Obsidian Second Brain (`brain/`).
 
-## Core Rules for Agents
-1. **Official API Only:** Strictly integrate with the official YouTube Data API v3. Scraping or unofficial APIs are prohibited.
-2. **Second Brain Traceability:** All architectural decisions and skills must cite notes from the `brain/` vault using `[[wikilinks]]`.
-3. **No Secrets in Code:** Never commit API keys, OAuth tokens, or client secrets. Use environment variables.
-4. **Agent Skills Format:** All custom agent skills must reside in `skills/<skill-name>/SKILL.md` following the standard agent skills specification.
-5. **Human Review:** Every AI-generated change must go through a pull request with explicit human review.
+## Non-Negotiable Rules
+- Use only the official YouTube Data API v3; never scrape or use unofficial APIs.
+- Keep standard CI test runs offline using mocks/fixtures; never commit secrets, API keys, OAuth tokens, or real user data.
+- Enforce explicit user confirmation tied to the exact proposal before creating playlists or modifying user YouTube account state.
+- Maintain `[[wikilinks]]` and `brain/log.md` updates for Second Brain changes.
