@@ -45,6 +45,7 @@ def handle_tool(name: str, arguments: Dict[str, Any]) -> list[types.TextContent]
             + SEARCH_COST_ESTIMATE
             + top_k * YOUTUBE_API_METHOD_COSTS["videos.list"]
         )
+        requests_before = _state._requests_sent()
         try:
             _quota_service.reserve_usage("get_similar_videos", estimate)
             source_meta = _provider.get_video_metadata(video_id)
@@ -56,6 +57,7 @@ def handle_tool(name: str, arguments: Dict[str, Any]) -> list[types.TextContent]
         except QuotaExceededError as exc:
             raise ValueError(f"Quota check failed: {exc}") from exc
         except YouTubeProviderError as exc:
+            _state._refund_if_no_request_sent("get_similar_videos", estimate, requests_before)
             raise ValueError(f"Provider error ({exc.code}): {exc.message}") from exc
 
         filtered_candidates = [c for c in candidates if c.get("video_id") != video_id]
@@ -122,6 +124,7 @@ def handle_tool(name: str, arguments: Dict[str, Any]) -> list[types.TextContent]
             + resolution_cost
             + 2 * YOUTUBE_API_METHOD_COSTS["channels.list"]
         )
+        requests_before = _state._requests_sent()
         try:
             _quota_service.reserve_usage("get_similar_channels", estimate)
             source_channel = _provider.resolve_channel_identifier(raw_channel_id)
@@ -142,6 +145,7 @@ def handle_tool(name: str, arguments: Dict[str, Any]) -> list[types.TextContent]
                 }
             )
         except YouTubeProviderError as exc:
+            _state._refund_if_no_request_sent("get_similar_channels", estimate, requests_before)
             return _provider_error_result(exc)
 
         filtered = [

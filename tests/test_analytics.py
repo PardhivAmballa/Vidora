@@ -1,3 +1,7 @@
+from datetime import datetime, timezone
+
+import pytest
+
 from src.analytics import analyze_user_engagement, build_user_interest_profile
 
 
@@ -103,3 +107,128 @@ def test_period_comparison_uses_only_supplied_snapshots():
     )
     assert result["period_comparison"]["status"] == "completed"
     assert result["period_comparison"]["item_count_change"] == 1
+
+
+_NOW =datetime(2026, 11, 28, 12, 0, tzinfo=timezone.utc)
+
+
+def _added(video_id: str, added_at: str, duration: str = "PT10M", channel=("UCalpha", "Alpha")):
+    return {
+        "video_id": video_id,
+        "added_to_playlist_at": added_at,
+        "published_at": "2019-05-01T00:00:00Z",
+        "duration": duration,
+        "channel_id": channel[0],
+        "channel_title": channel[1],
+    }
+
+
+def test_date_period_comparison_counts_each_activity_in_exactly_one_utc_period():
+    beta = ("UCbeta", "Beta")
+    playlist_videos = [
+        _added("a", "2026-11-20T00:00:00Z", "PT10M"),
+        _added("c", "2026-10-29T12:00:01Z", "PT20M"),  # just after the boundary -> current
+        _added("g", "2026-11-28T12:00:00Z", "PT30M", beta),  # exactly now -> current
+        _added("b", "2026-10-29T12:00:00Z", "PT5M", beta),  # exactly the boundary -> previous
+        _added("d", "2026-10-10T00:00:00+00:00", "PT15M", beta),
+        _added("e", "2026-08-01T00:00:00Z"),  # older than both periods
+        _added("f", "2026-12-01T00:00:00Z"),  # in the future
+    ]
+    subscriptions = [
+        {"channel_id": "UC1", "subscribed_at": "2026-11-01T00:00:00Z"},
+        {"channel_id": "UC2", "subscribed_at": "2026-10-01T00:00:00Z"},
+        {"channel_id": "UC3", "subscribed_at": "2026-10-15T00:00:00Z"},
+    ]
+    result = analyze_user_engagement(None, subscriptions, playlist_videos, now=_NOW)
+    comparison = result["date_period_comparison"]
+
+    assert comparison["status"] == "completed"
+    assert comparison["current_period"] == {
+        "start_exclusive": "2026-10-29T12:00:00+00:00",
+        "end_inclusive": "2026-11-28T12:00:00+00:00",
+    }
+    assert comparison["previous_period"]["end_inclusive"] == "2026-10-29T12:00:00+00:00"
+
+    additions = comparison["playlist_additions"]
+    assert (additions["current_count"], additions["previous_count"], additions["change"]) == (3, 2, 1)
+    assert additions["outside_periods_count"] == 2
+    assert additions["undated_count"] == 0
+    total = (
+        additions["current_count"] + additions["previous_count"]
+        + additions["outside_periods_count"] + additions["undated_count"]
+    )
+    assert total == len(playlist_videos)
+    assert additions["current_average_duration_minutes"] == 20.0
+    assert additions["previous_average_duration_minutes"] == 10.0
+    assert additions["current_top_channels"] == [
+        {"channel_id": "UCalpha", "channel_title": "Alpha", "count": 2},
+        {"channel_id": "UCbeta", "channel_title": "Beta", "count": 1},
+    ]
+    assert additions["previous_top_channels"] == [
+        {"channel_id": "UCbeta", "channel_title": "Beta", "count": 2},
+    ]
+
+    subs = comparison["new_subscriptions"]
+    assert (subs["current_count"], subs["previous_count"], subs["change"]) == (1, 2, -1)
+
+
+def test_date_period_comparison_never_places_liked_videos_in_a_period():
+    liked = [
+        {
+            "video_id": "liked1",
+            "published_at": "2026-11-20T00:00:00Z",
+            "added_to_playlist_at": "2026-11-20T00:00:00Z",
+            "subscribed_at": "2026-11-20T00:00:00Z",
+        }
+    ]
+    comparison = analyze_user_engagement(liked, [], [], now=_NOW)["date_period_comparison"]
+
+    # Empty collections are available and genuinely zero; liked videos add nothing.
+    assert comparison["status"] == "completed"
+    assert comparison["playlist_additions"]["current_count"] == 0
+    assert comparison["new_subscriptions"]["current_count"] == 0
+    assert "does not report when a video was liked" in comparison["excluded"]["liked_videos"]
+
+
+def test_date_period_comparison_reports_undated_and_unavailable_without_zeroing():
+    playlist_videos = [
+        {"video_id": "x1"},
+        {"video_id": "x2", "added_to_playlist_at": "not-a-date"},
+        {"video_id": "x3", "added_to_playlist_at": ""},
+        _added("x4", "2026-11-20T00:00:00Z"),
+    ]
+    result = analyze_user_engagement(None, None, playlist_videos, now=_NOW)
+    comparison = result["date_period_comparison"]
+
+    assert comparison["status"] == "incomplete"
+    assert comparison["playlist_additions"]["undated_count"] == 3
+    assert comparison["playlist_additions"]["current_count"] == 1
+    subs = comparison["new_subscriptions"]
+    assert subs["status"] == "unavailable"
+    assert "current_count" not in subs and "previous_count" not in subs
+    assert "new_subscriptions was unavailable and is not counted as zero" in comparison["message"]
+
+    neither = analyze_user_engagement([], None, None, now=_NOW)["date_period_comparison"]
+    assert neither["status"] == "not_available"
+    assert neither["playlist_additions"]["status"] == "unavailable"
+
+    # Existing snapshot comparison output is unchanged by the new section.
+    assert result["period_comparison"]["status"] == "not_performed"
+    with pytest.raises(ValueError, match="period_days"):
+        analyze_user_engagement(None, None, None, period_days=0, now=_NOW)
+
+
+def test_date_trends_by_month_use_activity_dates_not_upload_dates():
+    playlist_videos = [
+        _added("m1", "2026-11-02T00:00:00Z"),
+        _added("m2", "2026-11-25T00:00:00Z"),
+        _added("m3", "2026-09-10T00:00:00Z"),
+    ]
+    subscriptions = [{"channel_id": "UC1", "subscribed_at": "2026-10-05T00:00:00Z"}]
+    result = analyze_user_engagement(None, subscriptions, playlist_videos, now=_NOW)
+    comparison = result["date_period_comparison"]
+
+    assert comparison["playlist_additions"]["by_month"] == {"2026-09": 1, "2026-11": 2}
+    assert comparison["new_subscriptions"]["by_month"] == {"2026-10": 1}
+    # The existing upload-date trend is unchanged and still uses published_at.
+    assert result["publish_trends"]["by_year"] == {"2019": 3}

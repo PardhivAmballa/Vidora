@@ -1,8 +1,15 @@
 from concurrent.futures import ThreadPoolExecutor
+from datetime import datetime, timezone
+import sqlite3
 import time
 import pytest
 
-from src.quota import QuotaAndCacheService, QuotaExceededError
+import src.quota as quota_mod
+from src.quota import QuotaAndCacheService, QuotaExceededError, _pacific_day_start
+
+
+def _utc(*args: int) -> float:
+    return datetime(*args, tzinfo=timezone.utc).timestamp()
 
 
 def test_preflight_and_usage_accounting():
@@ -89,3 +96,148 @@ def test_concurrent_reservations_cannot_spend_the_same_remaining_quota():
 
     assert sum(results) == 1
     assert svc.remaining_quota() == 40
+
+
+@pytest.mark.parametrize(
+    ("moment", "expected_midnight"),
+    [
+        # Winter (PST, UTC-8): noon Jan 15 -> midnight is 08:00 UTC.
+        (_utc(2026, 1, 15, 20), _utc(2026, 1, 15, 8)),
+        # Late evening PST is already the next UTC day but the same Pacific day.
+        (_utc(2026, 1, 16, 7, 30), _utc(2026, 1, 15, 8)),
+        # Summer (PDT, UTC-7): noon Jul 4 -> midnight is 07:00 UTC.
+        (_utc(2026, 7, 4, 19), _utc(2026, 7, 4, 7)),
+        # DST starts Mar 8 2026: midnight was still PST.
+        (_utc(2026, 3, 8, 19), _utc(2026, 3, 8, 8)),
+        # DST ends Nov 1 2026: midnight was still PDT.
+        (_utc(2026, 11, 1, 20), _utc(2026, 11, 1, 7)),
+    ],
+)
+def test_pacific_day_start_follows_us_daylight_saving(moment, expected_midnight):
+    assert _pacific_day_start(moment) == expected_midnight
+
+
+def test_sqlite_ignores_ledger_rows_from_previous_days(tmp_path, monkeypatch):
+    db_file = str(tmp_path / "vidora.db")
+    today_noon = _utc(2026, 1, 15, 20)
+    monkeypatch.setattr(quota_mod, "_now", lambda: today_noon)
+    QuotaAndCacheService(db_path=db_file).close()
+
+    conn = sqlite3.connect(db_file)
+    with conn:
+        conn.executemany(
+            "INSERT INTO quota_ledger (operation, estimated_cost, actual_cost, recorded_at)"
+            " VALUES (?, ?, ?, ?)",
+            [
+                ("yesterday", 9600, 9600, today_noon - 86400),
+                ("today", 25, 25, today_noon - 3600),
+            ],
+        )
+    conn.close()
+
+    reopened = QuotaAndCacheService(daily_limit=10000, db_path=db_file)
+    status = reopened.get_status()
+    assert status["used_quota"] == 25
+    assert status["remaining_quota"] == 9975
+    assert status["quota_day"] == "2026-01-15"
+    reopened.close()
+
+
+def test_usage_resets_at_pacific_midnight_while_running(monkeypatch):
+    clock = {"now": _utc(2026, 1, 16, 7, 59)}  # 23:59 PST on Jan 15
+    monkeypatch.setattr(quota_mod, "_now", lambda: clock["now"])
+    svc = QuotaAndCacheService(daily_limit=1000, safety_reserve=100)
+    svc.reserve_usage("search.list", 800)
+    with pytest.raises(QuotaExceededError):
+        svc.reserve_usage("search.list", 200)
+    assert svc.get_status()["quota_day"] == "2026-01-15"
+
+    clock["now"] = _utc(2026, 1, 16, 8, 1)  # 00:01 PST on Jan 16
+    assert svc.get_status()["used_quota"] == 0
+    assert svc.get_status()["quota_day"] == "2026-01-16"
+    svc.reserve_usage("search.list", 200)
+    assert svc.remaining_quota() == 800
+
+
+def test_usage_does_not_reset_within_the_same_pacific_day(monkeypatch):
+    clock = {"now": _utc(2026, 7, 4, 8)}  # 01:00 PDT
+    monkeypatch.setattr(quota_mod, "_now", lambda: clock["now"])
+    svc = QuotaAndCacheService(daily_limit=1000, safety_reserve=0)
+    svc.record_usage("videos.list", estimated_cost=300)
+
+    clock["now"] = _utc(2026, 7, 5, 6, 59)  # 23:59 PDT, same Pacific day
+    assert svc.remaining_quota() == 700
+    assert svc.get_status()["quota_day"] == "2026-07-04"
+
+
+def test_release_usage_refunds_without_going_negative():
+    svc = QuotaAndCacheService(daily_limit=1000, safety_reserve=0)
+    svc.reserve_usage("search.list", 300)
+    assert svc.release_usage("search.list", 300) == 0
+    assert svc.remaining_quota() == 1000
+
+    svc.reserve_usage("search.list", 100)
+    assert svc.release_usage("search.list", 500) == 0
+    assert svc.release_usage("search.list", 50) == 0
+    assert svc.get_status()["used_quota"] == 0
+
+
+def test_sqlite_refunds_survive_reopen_and_count_in_daily_usage(tmp_path, monkeypatch):
+    db_file = str(tmp_path / "vidora.db")
+    monkeypatch.setattr(quota_mod, "_now", lambda: _utc(2026, 1, 15, 20))
+    svc = QuotaAndCacheService(daily_limit=10000, safety_reserve=0, db_path=db_file)
+    svc.reserve_usage("get_similar_videos", 106)
+    svc.reserve_usage("propose_playlist", 100)
+    svc.release_usage("get_similar_videos", 106)
+    assert svc.get_status()["used_quota"] == 100
+    svc.close()
+
+    reopened = QuotaAndCacheService(daily_limit=10000, safety_reserve=0, db_path=db_file)
+    assert reopened.get_status()["used_quota"] == 100
+    reopened.close()
+
+    conn = sqlite3.connect(db_file)
+    rows = conn.execute(
+        "SELECT operation, actual_cost FROM quota_ledger ORDER BY id"
+    ).fetchall()
+    conn.close()
+    assert rows == [
+        ("get_similar_videos", 106),
+        ("propose_playlist", 100),
+        ("get_similar_videos:refund", -106),
+    ]
+
+
+def test_refund_after_midnight_never_makes_usage_negative(tmp_path, monkeypatch):
+    db_file = str(tmp_path / "vidora.db")
+    clock = {"now": _utc(2026, 1, 16, 7, 59)}  # 23:59 PST on Jan 15
+    monkeypatch.setattr(quota_mod, "_now", lambda: clock["now"])
+    svc = QuotaAndCacheService(daily_limit=1000, safety_reserve=0, db_path=db_file)
+    svc.reserve_usage("search.list", 100)
+
+    clock["now"] = _utc(2026, 1, 16, 8, 1)  # 00:01 PST on Jan 16
+    assert svc.release_usage("search.list", 100) == 0
+    svc.close()
+
+    reopened = QuotaAndCacheService(daily_limit=1000, safety_reserve=0, db_path=db_file)
+    assert reopened.get_status()["used_quota"] == 0
+    reopened.close()
+
+
+def test_sqlite_startup_total_is_never_negative(tmp_path, monkeypatch):
+    db_file = str(tmp_path / "vidora.db")
+    today_noon = _utc(2026, 1, 15, 20)
+    monkeypatch.setattr(quota_mod, "_now", lambda: today_noon)
+    QuotaAndCacheService(db_path=db_file).close()
+    conn = sqlite3.connect(db_file)
+    with conn:
+        conn.execute(
+            "INSERT INTO quota_ledger (operation, estimated_cost, actual_cost, recorded_at)"
+            " VALUES ('op:refund', -80, -80, ?)",
+            (today_noon,),
+        )
+    conn.close()
+
+    reopened = QuotaAndCacheService(db_path=db_file)
+    assert reopened.get_status()["used_quota"] == 0
+    reopened.close()

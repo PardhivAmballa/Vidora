@@ -14,17 +14,31 @@ from typing import Any, Dict, List, Optional
 from urllib.parse import unquote, urlparse
 
 from src.oauth_auth import (
+    WRITE_ACCESS_REQUIRED_MESSAGE,
     OAuthConfigurationError,
     OAuthReauthRequiredError,
     _resolve_token_path,
     load_saved_credentials,
     refresh_credentials,
 )
+from src.quota import YOUTUBE_API_METHOD_COSTS
 
 logger = logging.getLogger("vidora-youtube-provider")
 
 VIDEO_ID_PATTERN = re.compile(r"^[A-Za-z0-9_-]{11}$")
 CHANNEL_ID_PATTERN = re.compile(r"^UC[A-Za-z0-9_-]{22}$")
+_URL_PATTERN = re.compile(r"https?://\S+", re.IGNORECASE)
+_SECRET_PARAM_PATTERN = re.compile(
+    r"(?i)\b(key|api_key|access_token|refresh_token|client_secret)=[^&\s\"'<>]+"
+)
+_SECRET_TOKEN_PATTERN = re.compile(r"AIza[0-9A-Za-z_-]{35}|ya29\.[0-9A-Za-z_.-]+")
+
+
+def _sanitize_error_text(text: str) -> str:
+    """Remove request URLs and credential values from error text (NFR-SEC-1)."""
+    text = _URL_PATTERN.sub("[request URL removed]", text)
+    text = _SECRET_PARAM_PATTERN.sub(r"\1=[REDACTED]", text)
+    return _SECRET_TOKEN_PATTERN.sub("[REDACTED]", text)
 
 
 def _parse_channel_identifier(channel_identifier: str) -> tuple[str, str]:
@@ -96,6 +110,11 @@ class YouTubeProviderError(Exception):
 
 class BaseYouTubeProvider(ABC):
     """Abstract interface isolating YouTube operations from core server logic."""
+
+    # Number of HTTP requests sent to YouTube; None when a provider does not count them.
+    requests_sent: Optional[int] = None
+    # Quota units those requests cost, from YOUTUBE_API_METHOD_COSTS.
+    units_sent: Optional[int] = None
 
     @abstractmethod
     def extract_video_id(self, video_id_or_url: str) -> str:
@@ -187,6 +206,8 @@ class YouTubeDataAPIV3Provider(BaseYouTubeProvider):
         self._user_client_write: Optional[Any] = None
         self.oauth_credentials = oauth_credentials
         self._read_retries = max(0, int(read_retries))
+        self.requests_sent = 0
+        self.units_sent = 0
 
     def _get_client(self) -> Any:
         if self._injected_client:
@@ -241,7 +262,8 @@ class YouTubeDataAPIV3Provider(BaseYouTubeProvider):
                 message = str(exc)
         else:
             message = str(exc)
-        return (int(status) if status is not None else None, reasons, message)
+        # str(exc) of an HttpError includes the request URL and its key= parameter.
+        return (int(status) if status is not None else None, reasons, _sanitize_error_text(message))
 
     @classmethod
     def _mapped_api_error(
@@ -341,6 +363,9 @@ class YouTubeDataAPIV3Provider(BaseYouTubeProvider):
         refreshed_auth = False
         for attempt in range(attempts):
             try:
+                # Count before executing: YouTube bills a request even when it fails.
+                self.requests_sent += 1
+                self.units_sent += YOUTUBE_API_METHOD_COSTS.get(operation, 1)
                 return request.execute()
             except YouTubeProviderError:
                 raise
@@ -365,6 +390,8 @@ class YouTubeDataAPIV3Provider(BaseYouTubeProvider):
                         http = getattr(request, "http", None)
                         if http is not None:
                             self.oauth_credentials.authorize(http)
+                        self.requests_sent += 1
+                        self.units_sent += YOUTUBE_API_METHOD_COSTS.get(operation, 1)
                         return request.execute()
                     except Exception:
                         pass
@@ -401,22 +428,22 @@ class YouTubeDataAPIV3Provider(BaseYouTubeProvider):
             if not getattr(credentials, "valid", True):
                 raise self._auth_error()
 
-            scopes = getattr(credentials, "granted_scopes", None) or getattr(credentials, "scopes", None)
-            if isinstance(scopes, str):
-                scope_set = set(scopes.split())
-            elif scopes:
-                scope_set = set(scopes)
-            else:
-                scope_set = set()
             permitted = self.WRITE_SCOPES if write else self.READ_SCOPES
-            has_scopes = getattr(credentials, "has_scopes", None)
-            has_permitted_scope = (
-                any(has_scopes([scope]) for scope in permitted)
-                if callable(has_scopes)
-                else bool(scope_set.intersection(permitted))
-            )
-            if not has_permitted_scope:
-                raise self._auth_error()
+            if not self._has_any_scope(credentials, permitted):
+                if not write:
+                    raise self._auth_error()
+                # Valid read-only credentials: the user may have just run --authorize --write.
+                reloaded = self._reload_write_credentials(credentials)
+                if reloaded is None:
+                    # Keep the read-only credentials usable; ask for write access explicitly.
+                    raise YouTubeProviderError(
+                        "AUTH_REQUIRED", WRITE_ACCESS_REQUIRED_MESSAGE, recoverable=False
+                    )
+                credentials = reloaded
+                self.oauth_credentials = credentials
+                # Clients built from the previous credentials are rebuilt on next use.
+                self._user_client = None
+                self._user_client_write = None
 
             cached = self._user_client_write if write else self._user_client
             if cached is not None:
@@ -443,6 +470,38 @@ class YouTubeDataAPIV3Provider(BaseYouTubeProvider):
         except Exception as exc:
             logger.error("OAuth client initialization failed: %s", type(exc).__name__)
             raise self._auth_error() from None
+
+    @staticmethod
+    def _has_any_scope(credentials: Any, permitted: set[str]) -> bool:
+        scopes = getattr(credentials, "granted_scopes", None) or getattr(credentials, "scopes", None)
+        if isinstance(scopes, str):
+            scope_set = set(scopes.split())
+        elif scopes:
+            scope_set = set(scopes)
+        else:
+            scope_set = set()
+        has_scopes = getattr(credentials, "has_scopes", None)
+        if callable(has_scopes):
+            return any(has_scopes([scope]) for scope in permitted)
+        return bool(scope_set.intersection(permitted))
+
+    def _reload_write_credentials(self, current: Any) -> Optional[Any]:
+        """Reload the saved token once; return it only if valid, write-capable, same identity."""
+        try:
+            candidate = load_saved_credentials()
+        except Exception as exc:  # missing, revoked, or unreadable token file
+            logger.info("Saved OAuth token could not be reloaded: %s", type(exc).__name__)
+            return None
+        if candidate is current or not getattr(candidate, "valid", True):
+            return None
+        if not self._has_any_scope(candidate, self.WRITE_SCOPES):
+            return None
+        for attribute in ("client_id", "account"):
+            before, after = getattr(current, attribute, None), getattr(candidate, attribute, None)
+            if before and after and before != after:
+                logger.warning("Saved OAuth token has a different %s; keeping current credentials.", attribute)
+                return None
+        return candidate
 
     def check_authorization(self, write: bool = False) -> None:
         """Validate user credentials and requested scope without making an API call."""
@@ -762,6 +821,8 @@ class YouTubeDataAPIV3Provider(BaseYouTubeProvider):
             "title": snippet.get("title") or "",
             "description": snippet.get("description") or "",
             "published_at": snippet.get("publishedAt") or "",
+            # For a subscription, snippet.publishedAt is when the user subscribed.
+            "subscribed_at": snippet.get("publishedAt") or "",
             "duration": "",
             "category_id": "",
             "tags": [],
@@ -860,6 +921,8 @@ class YouTubeDataAPIV3Provider(BaseYouTubeProvider):
             snippet = playlist_item.get("snippet") or {}
             normalized["playlist_item_id"] = playlist_item.get("id") or ""
             normalized["playlist_position"] = snippet.get("position")
+            # The playlist item's publishedAt is when the video was added to the playlist.
+            normalized["added_to_playlist_at"] = snippet.get("publishedAt") or ""
             videos.append(normalized)
         unavailable = [video_id for video_id in ordered_ids if video_id not in hydrated]
         return videos, unavailable

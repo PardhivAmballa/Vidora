@@ -47,6 +47,7 @@ def handle_tool(name: str, arguments: Dict[str, Any], requester: object) -> list
             + SEARCH_COST_ESTIMATE
             + top_k * YOUTUBE_API_METHOD_COSTS["videos.list"]
         )
+        requests_before = _state._requests_sent()
         try:
             _quota_service.reserve_usage("get_recommendations", estimate)
         except QuotaExceededError as exc:
@@ -66,6 +67,7 @@ def handle_tool(name: str, arguments: Dict[str, Any], requester: object) -> list
                 collection_errors[label] = {"code": exc.code, "message": exc.message}
                 return None
 
+        units_before_reads = _state._units_sent()
         try:
             liked_videos = read_collection("liked_videos", _provider.get_user_liked_videos)
             subscriptions = read_collection("subscriptions", _provider.get_user_subscriptions)
@@ -75,8 +77,14 @@ def handle_tool(name: str, arguments: Dict[str, Any], requester: object) -> list
             )
         except YouTubeProviderError as exc:
             if exc.code == "AUTH_REQUIRED":
+                _state._refund_if_no_request_sent("get_recommendations", estimate, requests_before)
                 return _authorization_error_result(exc)
             raise ValueError(f"Provider error ({exc.code}): {exc.message}") from exc
+        finally:
+            # Library size is unknown up front; charge pages read beyond the estimate.
+            _state._charge_library_overrun(
+                "get_recommendations", 3 * LIBRARY_READ_ESTIMATE, units_before_reads
+            )
 
         playlist_videos = (
             _playlist_video_items(playlists) if playlists is not None else None
@@ -96,6 +104,9 @@ def handle_tool(name: str, arguments: Dict[str, Any], requester: object) -> list
                 )
             except YouTubeProviderError as exc:
                 if exc.code == "AUTH_REQUIRED":
+                    _state._refund_if_no_request_sent(
+                        "get_recommendations", estimate, requests_before
+                    )
                     return _authorization_error_result(exc)
                 if exc.code == "QUOTA_EXCEEDED":
                     raise ValueError(f"Quota check failed: {exc.message}") from exc
@@ -177,6 +188,9 @@ def handle_tool(name: str, arguments: Dict[str, Any], requester: object) -> list
         ):
             if not isinstance(value, bool):
                 raise ValueError(f"Invalid parameter: {key} must be a boolean.")
+        period_days = arguments.get("period_days", 30)
+        if isinstance(period_days, bool) or not isinstance(period_days, int) or not 1 <= period_days <= 365:
+            raise ValueError("Invalid parameter: period_days must be an integer between 1 and 365.")
 
         try:
             _check_user_authorization()
@@ -187,6 +201,7 @@ def handle_tool(name: str, arguments: Dict[str, Any], requester: object) -> list
 
         included_count = sum((include_liked, include_subscriptions, include_playlists))
         estimate = included_count * LIBRARY_READ_ESTIMATE
+        requests_before = _state._requests_sent()
         try:
             if estimate:
                 _quota_service.reserve_usage("analyse_library", estimate)
@@ -209,6 +224,7 @@ def handle_tool(name: str, arguments: Dict[str, Any], requester: object) -> list
                 collection_errors[label] = {"code": exc.code, "message": exc.message}
                 return None
 
+        units_before_reads = _state._units_sent()
         try:
             liked_videos = read_library_collection(
                 "liked_videos", _provider.get_user_liked_videos, include_liked
@@ -223,8 +239,12 @@ def handle_tool(name: str, arguments: Dict[str, Any], requester: object) -> list
             )
         except YouTubeProviderError as exc:
             if exc.code == "AUTH_REQUIRED":
+                _state._refund_if_no_request_sent("analyse_library", estimate, requests_before)
                 return _authorization_error_result(exc)
             raise ValueError(f"Provider error ({exc.code}): {exc.message}") from exc
+        finally:
+            # Library size is unknown up front; charge pages read beyond the estimate.
+            _state._charge_library_overrun("analyse_library", estimate, units_before_reads)
 
         playlist_videos = (
             _playlist_video_items(playlists) if playlists is not None else None
@@ -269,6 +289,7 @@ def handle_tool(name: str, arguments: Dict[str, Any], requester: object) -> list
             playlist_videos,
             current_snapshot=snapshot if compare_to_previous else None,
             previous_snapshot=previous_snapshot if compare_to_previous else None,
+            period_days=period_days,
         )
         for channel in analysis.get("top_channels", []):
             channel_id = channel.get("channel_id")
@@ -321,6 +342,9 @@ def handle_tool(name: str, arguments: Dict[str, Any], requester: object) -> list
                     "item_count": analysis.get("item_count", 0),
                     "period_comparison_status": analysis.get(
                         "period_comparison", {}
+                    ).get("status"),
+                    "date_period_comparison_status": analysis.get(
+                        "date_period_comparison", {}
                     ).get("status"),
                     "message": (
                         "Library analysis completed with unavailable collection data."

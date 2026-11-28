@@ -48,3 +48,47 @@ def test_rank_by_metadata_similarity_handles_empty_metadata():
     assert len(ranked) == 1
     assert ranked[0]["similarity_score"] == 0.0
     assert ranked[0]["rank"] == 1
+
+
+def _assert_unscored_in_original_order(ranked, expected_ids):
+    assert [item["video_id"] for item in ranked] == expected_ids
+    assert [item["rank"] for item in ranked] == list(range(1, len(expected_ids) + 1))
+    for item in ranked:
+        assert item["similarity_score"] == 0.0
+        assert item["similarity_rationale"] == "Insufficient metadata text for TF-IDF comparison."
+
+
+def test_rank_handles_stop_word_only_metadata_without_crashing():
+    source = {"video_id": "src", "title": "Is It?", "description": "What is this"}
+    candidates = [
+        {"video_id": "c1", "title": "is it"},
+        {"video_id": "c2", "title": "what is this", "tags": ["the", "and"]},
+        {"video_id": "c3", "title": "Was it"},
+    ]
+    _assert_unscored_in_original_order(
+        rank_by_metadata_similarity(source, candidates), ["c1", "c2", "c3"]
+    )
+    _assert_unscored_in_original_order(
+        rank_by_metadata_similarity(source, candidates, top_k=2), ["c1", "c2"]
+    )
+
+
+def test_rank_handles_emoji_punctuation_and_single_letter_metadata():
+    source = {"video_id": "src", "title": "\U0001F525\U0001F525 !!!"}
+    candidates = [
+        {"video_id": "c1", "title": "A"},
+        {"video_id": "c2", "title": "?", "channel_title": "\u2728"},
+    ]
+    _assert_unscored_in_original_order(
+        rank_by_metadata_similarity(source, candidates), ["c1", "c2"]
+    )
+
+
+def test_rank_with_stop_word_source_and_real_candidate_words_still_scores():
+    source = {"video_id": "src", "title": "Is It?"}
+    candidates = [{"video_id": "c1", "title": "Raft consensus"}]
+    ranked = rank_by_metadata_similarity(source, candidates)
+    assert len(ranked) == 1
+    assert ranked[0]["similarity_score"] == 0.0
+    assert ranked[0]["similarity_rationale"] == "Cosine similarity over TF-IDF metadata features."
+    assert ranked[0]["rank"] == 1

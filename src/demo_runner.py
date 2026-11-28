@@ -264,12 +264,13 @@ class DemoRunner:
             }
         )
 
-    def run_authorization(self) -> Dict[str, Any]:
+    def run_authorization(self, write: bool = False) -> Dict[str, Any]:
         """Run the local browser flow and record only its safe completion status."""
         from src.oauth_auth import run_local_oauth_flow
 
         try:
-            run_local_oauth_flow()
+            # Write access is requested only when the run will confirm a playlist.
+            run_local_oauth_flow(write=write)
             return self._record(
                 {
                     "name": "oauth_authorization",
@@ -750,13 +751,18 @@ class DemoRunner:
         self.report["finished_at_utc"] = datetime.now(timezone.utc).isoformat()
 
 
-def needs_browser_authorization() -> bool:
-    """Check if saved OAuth credentials exist and are valid/refreshable without browser interaction."""
+def needs_browser_authorization(write: bool = False) -> bool:
+    """Check if saved OAuth credentials exist, are valid, and (when needed) allow playlist writes."""
     try:
         from src.oauth_auth import load_saved_credentials
+        from src.provider import YouTubeDataAPIV3Provider
 
         creds = load_saved_credentials()
-        return creds is None or not getattr(creds, "valid", True)
+        if creds is None or not getattr(creds, "valid", True):
+            return True
+        return write and not YouTubeDataAPIV3Provider._has_any_scope(
+            creds, YouTubeDataAPIV3Provider.WRITE_SCOPES
+        )
     except Exception:
         return True
 
@@ -809,10 +815,10 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
         # Browser auth is opened only when requested or required by a missing grant.
         oauth_needed = args.authorize or (
             (requested["oauth_checks"] or requested["recommendations"])
-            and needs_browser_authorization()
+            and needs_browser_authorization(write=args.confirm_playlist)
         )
         if oauth_needed:
-            runner.run_authorization()
+            runner.run_authorization(write=args.confirm_playlist)
         if requested["offline"]:
             runner.run_offline()
         if requested["links"]:

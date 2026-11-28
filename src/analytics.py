@@ -1,7 +1,7 @@
 """Offline recommendation and engagement analytics for Vidora user collections."""
 
 from collections import Counter
-from datetime import datetime
+from datetime import datetime, timedelta, timezone
 import re
 from typing import Any, Dict, List, Mapping, Optional, Sequence
 
@@ -13,6 +13,17 @@ WATCH_HISTORY_NOTE = "Watch history is not available from the YouTube Data API a
 PUBLISH_DATE_NOTE = (
     "published_at is the video's upload date; it is not the date the user liked, "
     "subscribed to, or saved the item."
+)
+LIKED_DATE_NOTE = (
+    "Excluded: YouTube does not report when a video was liked, so liked videos "
+    "cannot be placed in a period."
+)
+ACTIVITY_DATE_NOTE = (
+    "playlist_additions uses the date each video was added to a playlist; "
+    "new_subscriptions uses the date each subscription was created. YouTube returns only "
+    "current subscriptions and playlist contents, so removed items are not counted. "
+    "Periods are in UTC: current = (now - period_days, now], "
+    "previous = (now - 2 * period_days, now - period_days]."
 )
 
 
@@ -384,12 +395,156 @@ def _compare_snapshots(
     }
 
 
+def _activity_date(item: Mapping[str, Any], field: str) -> Optional[datetime]:
+    """Parse a user-activity timestamp as UTC; return None when missing or invalid."""
+    value = item.get(field)
+    if not isinstance(value, str) or not value.strip():
+        return None
+    try:
+        parsed = datetime.fromisoformat(value.strip().replace("Z", "+00:00"))
+    except ValueError:
+        return None
+    if parsed.tzinfo is None:
+        parsed = parsed.replace(tzinfo=timezone.utc)
+    return parsed.astimezone(timezone.utc)
+
+
+def _top_channels(items: Sequence[Mapping[str, Any]], limit: int = 3) -> List[Dict[str, Any]]:
+    counts: Counter[tuple[str, str]] = Counter(
+        (str(item.get("channel_id") or ""), str(item.get("channel_title") or ""))
+        for item in items
+        if item.get("channel_id") or item.get("channel_title")
+    )
+    ranked = sorted(counts.items(), key=lambda entry: (-entry[1], entry[0][1].lower(), entry[0][0]))
+    return [
+        {"channel_id": channel_id, "channel_title": title, "count": count}
+        for (channel_id, title), count in ranked[:limit]
+    ]
+
+
+def _average_minutes(items: Sequence[Mapping[str, Any]]) -> Optional[float]:
+    durations = [minutes for minutes in (_duration_minutes(item) for item in items) if minutes is not None]
+    return round(sum(durations) / len(durations), 2) if durations else None
+
+
+def _activity_series(
+    items: Optional[List[Dict[str, Any]]],
+    date_field: str,
+    current_start: datetime,
+    previous_start: datetime,
+    now: datetime,
+    include_video_details: bool,
+) -> Dict[str, Any]:
+    """Split dated activity into the two periods; unavailable data is never counted as zero."""
+    if items is None:
+        return {
+            "status": "unavailable",
+            "message": "This collection was not requested or could not be read; "
+            "it is excluded from the comparison rather than counted as zero activity.",
+        }
+    current: List[Dict[str, Any]] = []
+    previous: List[Dict[str, Any]] = []
+    by_month: Counter[str] = Counter()
+    undated = 0
+    outside = 0
+    for item in items:
+        moment = _activity_date(item, date_field)
+        if moment is None:
+            undated += 1
+            continue
+        by_month[f"{moment.year:04d}-{moment.month:02d}"] += 1
+        # Half-open periods: each dated activity falls into at most one of them.
+        if current_start < moment <= now:
+            current.append(item)
+        elif previous_start < moment <= current_start:
+            previous.append(item)
+        else:
+            outside += 1
+    series: Dict[str, Any] = {
+        "status": "available",
+        "current_count": len(current),
+        "previous_count": len(previous),
+        "change": len(current) - len(previous),
+        "undated_count": undated,
+        "outside_periods_count": outside,
+        "by_month": dict(sorted(by_month.items())),
+    }
+    if include_video_details:
+        series["current_average_duration_minutes"] = _average_minutes(current)
+        series["previous_average_duration_minutes"] = _average_minutes(previous)
+        series["current_top_channels"] = _top_channels(current)
+        series["previous_top_channels"] = _top_channels(previous)
+    return series
+
+
+def _date_period_comparison(
+    subscriptions: Optional[List[Dict[str, Any]]],
+    playlist_videos: Optional[List[Dict[str, Any]]],
+    period_days: int,
+    now: Optional[datetime] = None,
+) -> Dict[str, Any]:
+    """Compare two equal UTC periods using dates YouTube reports for user activity."""
+    if isinstance(period_days, bool) or not isinstance(period_days, int) or not 1 <= period_days <= 365:
+        raise ValueError("period_days must be an integer between 1 and 365.")
+    end = (now or datetime.now(timezone.utc)).astimezone(timezone.utc)
+    current_start = end - timedelta(days=period_days)
+    previous_start = current_start - timedelta(days=period_days)
+    playlist_series = _activity_series(
+        playlist_videos, "added_to_playlist_at", current_start, previous_start, end, True
+    )
+    subscription_series = _activity_series(
+        subscriptions, "subscribed_at", current_start, previous_start, end, False
+    )
+    available = [
+        name
+        for name, series in (
+            ("playlist_additions", playlist_series),
+            ("new_subscriptions", subscription_series),
+        )
+        if series["status"] == "available"
+    ]
+    unavailable = [
+        name for name in ("playlist_additions", "new_subscriptions") if name not in available
+    ]
+    if not available:
+        status = "not_available"
+        message = (
+            "Neither playlist videos nor subscriptions were available, so no dated "
+            "activity could be compared."
+        )
+    elif unavailable:
+        status = "incomplete"
+        message = (
+            f"Comparison uses only {', '.join(available)}; {', '.join(unavailable)} "
+            "was unavailable and is not counted as zero."
+        )
+    else:
+        status = "completed"
+        message = "Compared playlist additions and new subscriptions across both periods."
+    return {
+        "status": status,
+        "message": message,
+        "period_days": period_days,
+        "current_period": {"start_exclusive": current_start.isoformat(), "end_inclusive": end.isoformat()},
+        "previous_period": {
+            "start_exclusive": previous_start.isoformat(),
+            "end_inclusive": current_start.isoformat(),
+        },
+        "playlist_additions": playlist_series,
+        "new_subscriptions": subscription_series,
+        "excluded": {"liked_videos": LIKED_DATE_NOTE},
+        "date_semantics": ACTIVITY_DATE_NOTE,
+    }
+
+
 def analyze_user_engagement(
     liked_videos: Optional[Sequence[Mapping[str, Any]]],
     subscriptions: Optional[Sequence[Mapping[str, Any]]],
     playlist_videos: Optional[Sequence[Mapping[str, Any]]],
     current_snapshot: Optional[Mapping[str, Any]] = None,
     previous_snapshot: Optional[Mapping[str, Any]] = None,
+    period_days: int = 30,
+    now: Optional[datetime] = None,
 ) -> Dict[str, Any]:
     """Summarize supplied collections without inferring user interaction dates."""
     collections = _collection_values(liked_videos, subscriptions, playlist_videos)
@@ -425,6 +580,12 @@ def analyze_user_engagement(
         "data_availability": availability,
         "availability_message": availability_message,
         "period_comparison": comparison,
+        "date_period_comparison": _date_period_comparison(
+            collections["subscriptions"],
+            collections["playlist_videos"],
+            period_days,
+            now,
+        ),
         "watch_history_used": False,
         "watch_history_note": WATCH_HISTORY_NOTE,
     }
