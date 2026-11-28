@@ -1,0 +1,189 @@
+"""Local Google OAuth 2.0 authorization and token lifecycle helpers."""
+
+import argparse
+import os
+from pathlib import Path
+import sys
+import tempfile
+from typing import Any, List, Optional, Union
+
+READ_SCOPE = "https://www.googleapis.com/auth/youtube.readonly"
+PLAYLIST_WRITE_SCOPE = "https://www.googleapis.com/auth/youtube"
+OAUTH_SCOPES = (READ_SCOPE, PLAYLIST_WRITE_SCOPE)
+
+CLIENT_SECRETS_ENV = "GOOGLE_OAUTH_CLIENT_SECRETS_FILE"
+TOKEN_FILE_ENV = "GOOGLE_OAUTH_TOKEN_FILE"
+REAUTH_REQUIRED_MESSAGE = (
+    "OAuth authorization is missing, expired, or revoked. "
+    "Please re-authorize by running `python -m src.oauth_auth --authorize`."
+)
+
+PathInput = Optional[Union[str, os.PathLike[str]]]
+
+
+class OAuthReauthRequiredError(RuntimeError):
+    """Raised when saved OAuth authorization is missing or can no longer refresh."""
+
+
+class OAuthConfigurationError(RuntimeError):
+    """Raised when local OAuth configuration or storage is unavailable."""
+
+
+def _default_token_path() -> Path:
+    if os.name == "nt":
+        local_app_data = os.getenv("LOCALAPPDATA")
+        if local_app_data:
+            return Path(local_app_data) / "Vidora" / "oauth-token.json"
+    config_home = Path(os.getenv("XDG_CONFIG_HOME") or Path.home() / ".config")
+    return config_home / "vidora" / "oauth-token.json"
+
+
+def _resolve_token_path(token_path: PathInput = None) -> Path:
+    configured_path = token_path or os.getenv(TOKEN_FILE_ENV)
+    if configured_path:
+        return Path(configured_path).expanduser()
+    return _default_token_path()
+
+
+def _resolve_client_secrets_path(client_secrets_path: PathInput = None) -> Path:
+    configured_path = client_secrets_path or os.getenv(CLIENT_SECRETS_ENV)
+    if not configured_path:
+        raise OAuthConfigurationError(
+            f"Set {CLIENT_SECRETS_ENV} to your local Google OAuth Desktop-app client file."
+        )
+    path = Path(configured_path).expanduser()
+    if not path.is_file():
+        raise OAuthConfigurationError(
+            f"The configured OAuth client secrets file does not exist: {path}"
+        )
+    return path
+
+
+def _read_credentials_file(token_path: Path) -> Any:
+    from google.oauth2.credentials import Credentials
+
+    return Credentials.from_authorized_user_file(str(token_path))
+
+
+def _installed_app_flow_class() -> Any:
+    from google_auth_oauthlib.flow import InstalledAppFlow
+
+    return InstalledAppFlow
+
+
+def _write_credentials(credentials: Any, token_path: Path) -> Path:
+    token_path.parent.mkdir(parents=True, exist_ok=True)
+    temporary_path: Optional[Path] = None
+    try:
+        serialized = credentials.to_json()
+        if not isinstance(serialized, str):
+            raise TypeError("OAuth credentials did not serialize to text.")
+        descriptor, temporary_name = tempfile.mkstemp(
+            prefix=f"token-{token_path.stem}.",
+            suffix=".json",
+            dir=str(token_path.parent),
+        )
+        temporary_path = Path(temporary_name)
+        with os.fdopen(descriptor, "w", encoding="utf-8") as token_file:
+            token_file.write(serialized)
+        if os.name == "posix":
+            os.chmod(temporary_path, 0o600)
+        os.replace(temporary_path, token_path)
+        if os.name == "posix":
+            os.chmod(token_path, 0o600)
+        return token_path
+    except Exception:
+        if temporary_path is not None and temporary_path.exists():
+            try:
+                temporary_path.unlink()
+            except OSError:
+                pass
+        raise OAuthConfigurationError(
+            "Unable to securely save the local OAuth token file."
+        ) from None
+
+
+def refresh_credentials(
+    credentials: Any,
+    token_output_path: PathInput = None,
+) -> Any:
+    """Refresh expired credentials and optionally persist the updated token."""
+    is_expired = bool(getattr(credentials, "expired", False))
+    is_valid = bool(getattr(credentials, "valid", True))
+    if is_valid and not is_expired:
+        return credentials
+    if not getattr(credentials, "refresh_token", None):
+        raise OAuthReauthRequiredError(REAUTH_REQUIRED_MESSAGE)
+
+    try:
+        from google.auth.transport.requests import Request
+
+        credentials.refresh(Request())
+    except Exception:
+        raise OAuthReauthRequiredError(REAUTH_REQUIRED_MESSAGE) from None
+
+    if bool(getattr(credentials, "expired", False)) or not bool(
+        getattr(credentials, "valid", True)
+    ):
+        raise OAuthReauthRequiredError(REAUTH_REQUIRED_MESSAGE)
+
+    if token_output_path is not None:
+        _write_credentials(credentials, _resolve_token_path(token_output_path))
+    return credentials
+
+
+def load_saved_credentials(token_path: PathInput = None) -> Any:
+    """Load and refresh the locally saved OAuth authorization, if available."""
+    resolved_path = _resolve_token_path(token_path)
+    if not resolved_path.is_file():
+        raise OAuthReauthRequiredError(REAUTH_REQUIRED_MESSAGE)
+    try:
+        credentials = _read_credentials_file(resolved_path)
+    except Exception:
+        raise OAuthReauthRequiredError(REAUTH_REQUIRED_MESSAGE) from None
+    return refresh_credentials(credentials, token_output_path=resolved_path)
+
+
+def run_local_oauth_flow(
+    client_secrets_path: PathInput = None,
+    token_output_path: PathInput = None,
+) -> Any:
+    """Run the installed-app browser flow and save credentials outside source code."""
+    resolved_client_path = _resolve_client_secrets_path(client_secrets_path)
+    resolved_token_path = _resolve_token_path(token_output_path)
+    try:
+        flow = _installed_app_flow_class().from_client_secrets_file(
+            str(resolved_client_path),
+            scopes=list(OAUTH_SCOPES),
+        )
+        credentials = flow.run_local_server(port=0)
+    except Exception:
+        raise OAuthConfigurationError(
+            "Google OAuth browser authorization failed. Check the local Desktop-app "
+            "configuration and retry."
+        ) from None
+    _write_credentials(credentials, resolved_token_path)
+    return credentials
+
+
+def main(argv: Optional[List[str]] = None) -> int:
+    parser = argparse.ArgumentParser(description="Authorize Vidora with YouTube OAuth.")
+    parser.add_argument(
+        "--authorize",
+        action="store_true",
+        help="Open a local browser flow and save OAuth credentials.",
+    )
+    args = parser.parse_args(argv)
+    if not args.authorize:
+        parser.error("Use --authorize to start the local browser authorization flow.")
+    try:
+        run_local_oauth_flow()
+    except (OAuthConfigurationError, OAuthReauthRequiredError) as exc:
+        print(str(exc), file=sys.stderr)
+        return 1
+    print("Google OAuth authorization was saved to the configured local token file.")
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
