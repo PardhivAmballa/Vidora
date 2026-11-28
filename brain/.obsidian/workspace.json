@@ -4,11 +4,11 @@
     "type": "split",
     "children": [
       {
-        "id": "cf77c7fbdc4576c8",
+        "id": "e913ba23df6e91a0",
         "type": "tabs",
         "children": [
           {
-            "id": "4a7de0f62a9fe8aa",
+            "id": "1aff7dbc2f11deb6",
             "type": "leaf",
             "state": {
               "type": "graph",
@@ -181,12 +181,13 @@
       "bases:Create new base": false
     }
   },
-  "active": "4a7de0f62a9fe8aa",
+  "active": "1aff7dbc2f11deb6",
   "lastOpenFiles": [
-    "inbox.md",
+    "resources/adr-governance-workflow.md",
+    "resources/cosine-similarity-tfidf.md",
     "projects/stage-2-design-tracking.md",
+    "inbox.md",
     "index.md",
-    "log.md",
-    "resources/cosine-similarity-tfidf.md"
+    "log.md"
   ]
 }

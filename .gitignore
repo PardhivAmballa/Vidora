@@ -158,6 +158,12 @@ venv/
 ENV/
 env.bak/
 venv.bak/
+client_secret*.json
+*token*.json
+*token*.json.*
+secrets/
+logs/
+run_vidora_demo.cmd
 
 # Spyder project settings
 .spyderproject
@@ -218,3 +224,5 @@ __marimo__/
 
 # Streamlit
 .streamlit/secrets.toml
+*.sqlite
+*.db

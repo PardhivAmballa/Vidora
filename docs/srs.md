@@ -1,20 +1,21 @@
-# Software Requirements Specification (SRS): YouTube Video Intelligence MCP Server
+# Vidora Software Requirements Specification (SRS)
 
-## 1. Introduction
-The YouTube Video Intelligence MCP Server bridges conversational AI clients with the YouTube Data API v3. It enables users to bypass engagement-driven algorithmic noise and curate distraction-free educational playlists based on objective metadata and strict time constraints.
+## 1. Functional Requirements
+- **FR-1 (Similar Videos):** Given a video URL or ID, return a ranked list of similar videos computed locally from video metadata.
+- **FR-2 (Similar Channels):** Given a channel URL, handle, or ID, return a ranked list of similar channels from normalized channel metadata.
+- **FR-3 (Recommendations):** Recommend videos based on authorized user liked videos, subscriptions, and playlists.
+- **FR-4 (Engagement Analysis):** Analyze user liked videos, subscriptions, and playlists across top channels/categories, trends over time, duration preferences, and period comparisons.
+- **FR-5 (Playlist Creation):** Propose a constrained playlist (topic, total duration, maximum video length, language) and execute creation/item insertion only after explicit user confirmation.
 
-## 2. Functional Requirements (FR)
-- **FR-1 (Similar Videos):** Given a video URL or ID, the system shall compute and return a ranked list of similar videos using metadata feature vectors and cosine similarity.
-- **FR-2 (Similar Channels):** Given a channel URL, handle, or ID, the system shall return a ranked list of similar channels based on channel metadata.
-- **FR-3 (Recommendations):** The system shall recommend videos based on the authorized user's liked videos, subscriptions, and playlists.
-- **FR-4 (Engagement Analysis):** The system shall analyze the user's liked videos, subscriptions, and playlists, reporting top channels, categories, trends over time, duration preferences, and period comparisons.
-- **FR-5 (Playlist Creation):** The system shall accept natural-language requests with explicit constraints (topic, total duration, max video length, language), build a complying playlist, present it to the user for explicit confirmation, and automatically create it in the user's YouTube account.
+## 2. Non-Functional Requirements
+- **NFR-PERF-1:** Local TF-IDF similarity scoring runs offline without external network calls.
+- **NFR-PERF-2:** Pre-flight quota accounting enforces daily budget limits and safety reserves before external API requests.
+- **NFR-SEC-1:** No API keys, OAuth tokens, client secrets, or personal user data are stored in source files, fixtures, or logs.
+- **NFR-SEC-2:** Playlist creation requires explicit user confirmation bound to the reviewed proposal.
 
-## 3. Non-Functional Requirements (NFR)
-- **NFR-1 (Quota Management):** The system shall track API quota costs per request and reject workflows exceeding the remaining daily budget (default 10,000 units/day) prior to executing API calls.
-- **NFR-2 (Testing & CI Isolation):** CI test suites shall run exclusively against recorded fixtures or mocks, preserving live API quotas.
-- **NFR-3 (Security & OAuth):** OAuth implementation shall request minimum necessary scopes, store tokens securely, and gracefully handle 7-day test-mode refresh token expirations and missing YouTube channel conditions.
-
-## 4. Skill Requirements (SK)
-- **SK-1 (`video-to-playlist`):** The system shall expose a product-specific agent skill that executes a 5-step workflow: (1) Summarize a given video, (2) Find similar videos via FR-1, (3) Propose a playlist and request user confirmation, (4) Create the playlist via FR-5, and (5) Display post-creation analytics.
-- **SK-2 (`brain-ingest`):** The system shall support ingesting and structuring new research notes into the Obsidian Second Brain.
+## 3. Agent Skill Requirements
+- **SK-1 (`brain-ingest`):** Ingests notes into PARA folders with wikilinks and activity logging.
+- **SK-2 (`brain-refine`):** Organizes PARA notes, merges duplicates, repairs wikilinks, and logs maintenance.
+- **SK-3 (`brain-query`):** Queries Second Brain notes for grounded technical context.
+- **SK-4 (`local-check`):** Verifies build, tests, server startup, one read-only check, and reports pass/fail per step.
+- **SK-5 (`video-to-playlist`):** Guides seed video summary, similar video ranking, constrained playlist proposal, confirmation, creation, and summary.
