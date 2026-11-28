@@ -31,7 +31,7 @@ def load_env_file(
     path: Path,
     environ: Optional[Dict[str, str]] = None,
 ) -> None:
-    """Load simple dotenv assignments without replacing non-empty process values."""
+    """Load local settings while keeping non-empty values already set by the process."""
     target = os.environ if environ is None else environ
     if not path.is_file():
         return
@@ -62,6 +62,7 @@ class SecretRedactor:
     """Redact configured secrets and common credential-shaped strings."""
 
     def __init__(self, values: Iterable[str] = ()) -> None:
+        """Store configured secret values in longest-first replacement order."""
         self._values = sorted(
             {value for value in values if isinstance(value, str) and len(value) >= 4},
             key=len,
@@ -70,6 +71,7 @@ class SecretRedactor:
 
     @classmethod
     def from_environment(cls, environ: Mapping[str, str]) -> "SecretRedactor":
+        """Collect values from environment variables with sensitive names."""
         return cls(
             value
             for name, value in environ.items()
@@ -77,6 +79,7 @@ class SecretRedactor:
         )
 
     def text(self, value: Any) -> str:
+        """Remove credentials, bearer tokens, and email addresses from text."""
         result = str(value)
         for secret in self._values:
             result = result.replace(secret, "[REDACTED]")
@@ -95,6 +98,7 @@ class SecretRedactor:
         return result
 
     def value(self, value: Any) -> Any:
+        """Redact strings and sensitive dictionary fields in nested report data."""
         if isinstance(value, dict):
             return {
                 self.text(key): (
@@ -114,6 +118,7 @@ class SecretRedactor:
 
 
 def resolve_output_path(output: Optional[str], root: Path, timestamp: str) -> Path:
+    """Choose a report filename and prevent writing it outside the logs directory."""
     logs_dir = (root / "logs").resolve()
     candidate = (
         Path(output).expanduser()
@@ -133,6 +138,7 @@ def resolve_output_path(output: Optional[str], root: Path, timestamp: str) -> Pa
 
 
 def build_parser() -> argparse.ArgumentParser:
+    """Define the supported offline, live, OAuth, and report options."""
     parser = argparse.ArgumentParser(
         description="Run Vidora's offline suite and/or live YouTube demo checks."
     )
@@ -175,12 +181,16 @@ def build_parser() -> argparse.ArgumentParser:
 
 
 def _pytest_summary(output: str) -> str:
+    """Pick the final one-line pass/fail summary from verbose pytest output."""
     lines = [line.strip("= ") for line in output.splitlines() if " in " in line and "=" in line]
     return lines[-1] if lines else "Pytest finished without a parseable summary."
 
 
 class DemoRunner:
+    """Run selected Vidora checks and collect a sanitized report."""
+
     def __init__(self, root: Path, redactor: SecretRedactor) -> None:
+        """Set the project root, redactor, and empty report state."""
         self.root = root
         self.redactor = redactor
         self._provider: Any = None
@@ -192,6 +202,7 @@ class DemoRunner:
         }
 
     def _ensure_live_services(self) -> None:
+        """Configure the real YouTube provider with a fresh in-memory quota cache."""
         if self._provider is not None:
             return
         from src.provider import YouTubeDataAPIV3Provider
@@ -204,12 +215,15 @@ class DemoRunner:
         configure_services(provider=self._provider, quota_service=self._quota)
 
     def _record(self, check: Dict[str, Any]) -> Dict[str, Any]:
+        """Redact a check before adding it to the report."""
         safe = self.redactor.value(check)
         self.report["checks"].append(safe)
         return safe
 
     def run_offline(self) -> Dict[str, Any]:
+        """Run pytest without exposing live credentials or using persistent SQLite."""
         try:
+            # Keep offline tests independent from local OAuth, API-key, and database state.
             test_environment = os.environ.copy()
             for name in list(test_environment):
                 if SENSITIVE_NAME_PATTERN.search(name) or name in {
@@ -251,6 +265,7 @@ class DemoRunner:
         )
 
     def run_authorization(self) -> Dict[str, Any]:
+        """Run the local browser flow and record only its safe completion status."""
         from src.oauth_auth import run_local_oauth_flow
 
         try:
@@ -273,6 +288,7 @@ class DemoRunner:
             )
 
     async def _invoke(self, tool_name: str, arguments: Dict[str, Any]) -> Dict[str, Any]:
+        """Call a Vidora tool handler and decode its JSON response."""
         from src.server import handle_call_tool
 
         response = await handle_call_tool(tool_name, arguments)
@@ -288,6 +304,7 @@ class DemoRunner:
         *,
         check_name: Optional[str] = None,
     ) -> Dict[str, Any]:
+        """Run one tool and keep only the fields useful in a demo report."""
         started = datetime.now(timezone.utc).isoformat()
         fr_mapping = {
             "get_similar_videos": "FR-1",
@@ -297,6 +314,7 @@ class DemoRunner:
             "playlist_proposal_preview": "FR-5 (Proposal Preview)",
             "playlist_confirmed_creation": "FR-5 (Confirmed Creation)",
         }
+        # Map each selected tool to the SRS feature it demonstrates.
         effective_name = check_name or tool_name
         try:
             payload = asyncio.run(self._invoke(tool_name, arguments))
@@ -311,6 +329,7 @@ class DemoRunner:
                 "status": status,
             }
             if status in {"error", "authorization_required", "quota_exceeded", "channel_required"}:
+                # Preserve the returned error instead of presenting it as successful output.
                 check["error_code"] = payload.get("code")
                 check["error_message"] = payload.get("message")
                 if payload.get("next_step"):
@@ -350,6 +369,7 @@ class DemoRunner:
                     "period_comparison": analysis.get("period_comparison", {}),
                 }
             elif tool_name == "create_constrained_playlist":
+                # Never save the reusable confirmation ID or original proposal digest.
                 proposal = payload.get("proposal") or {}
                 check["output"] = {
                     "proposal_id": "[omitted]",
@@ -393,6 +413,7 @@ class DemoRunner:
             )
 
     def run_links(self) -> None:
+        """Run two public-video checks and one public-channel check."""
         self._ensure_live_services()
         for link in LINK_INPUTS:
             started = datetime.now(timezone.utc).isoformat()
@@ -442,6 +463,7 @@ class DemoRunner:
         )
 
     def run_recommendations(self) -> Dict[str, Any]:
+        """Run recommendations using the current user's authorized collections."""
         self._ensure_live_services()
         started = datetime.now(timezone.utc).isoformat()
         try:
@@ -489,7 +511,9 @@ class DemoRunner:
             )
 
     def run_oauth_checks(self, confirm_playlist: bool = False) -> None:
+        """Analyze the library, recommend videos, and preview a constrained playlist."""
         self._ensure_live_services()
+        # Start with read-only collection checks before building a preview.
         self._tool_check("analyse_library", {"compare_to_previous": True})
         self.run_recommendations()
 
@@ -497,6 +521,7 @@ class DemoRunner:
         seed_titles: List[str] = []
         for video_id in SEED_VIDEO_IDS:
             try:
+                # Public metadata provides stable, concrete inputs for the topic preview.
                 assert self._quota is not None
                 self._quota.reserve_usage("demo_seed_video_metadata", 1)
                 item = self._provider.get_video_metadata(video_id)
@@ -587,6 +612,7 @@ class DemoRunner:
         proposal_id = raw_proposal_payload.get("proposal_id")
         proposal_obj = raw_proposal_payload.get("proposal")
         if confirm_playlist:
+            # Only this explicit flag submits the exact saved proposal for creation.
             conf_started = datetime.now(timezone.utc).isoformat()
             if not proposal_id or not proposal_obj:
                 self._record(
@@ -661,6 +687,7 @@ class DemoRunner:
         self._record_cleanup()
 
     def _record_cleanup(self) -> None:
+        """Remove temporary analysis snapshots and any unconfirmed local proposal."""
         started = datetime.now(timezone.utc).isoformat()
         try:
             result = asyncio.run(self._invoke("delete_user_data", {}))
@@ -689,6 +716,7 @@ class DemoRunner:
 
     @staticmethod
     def _video_summary(item: Mapping[str, Any]) -> Dict[str, Any]:
+        """Keep only display-safe fields from a video result."""
         allowed = (
             "video_id",
             "url",
@@ -704,6 +732,7 @@ class DemoRunner:
 
     @staticmethod
     def _error_code(exc: Exception) -> Optional[str]:
+        """Read a provider error code without including credential values."""
         code = getattr(exc, "code", None)
         if isinstance(code, str):
             return code
@@ -715,6 +744,7 @@ class DemoRunner:
         return None
 
     def close(self) -> None:
+        """Close the demo quota database and finish the report timestamp."""
         if self._quota is not None:
             self._quota.close()
         self.report["finished_at_utc"] = datetime.now(timezone.utc).isoformat()
@@ -732,6 +762,7 @@ def needs_browser_authorization() -> bool:
 
 
 def _requested_checks(args: argparse.Namespace) -> Dict[str, bool]:
+    """Expand --all and individual options into the checks to run."""
     return {
         "offline": args.offline or args.all,
         "links": args.links or args.all,
@@ -741,6 +772,7 @@ def _requested_checks(args: argparse.Namespace) -> Dict[str, bool]:
 
 
 def main(argv: Optional[Sequence[str]] = None) -> int:
+    """Load local configuration, run selected checks, and save a safe report."""
     parser = build_parser()
     args = parser.parse_args(argv)
     if not any(
@@ -774,6 +806,7 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
     runner = DemoRunner(ROOT, redactor)
     requested = _requested_checks(args)
     try:
+        # Browser auth is opened only when requested or required by a missing grant.
         oauth_needed = args.authorize or (
             (requested["oauth_checks"] or requested["recommendations"])
             and needs_browser_authorization()
@@ -791,6 +824,7 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
     finally:
         runner.close()
 
+    # Apply redaction again to the complete report immediately before writing it.
     safe_report = redactor.value(runner.report)
     output_path.parent.mkdir(parents=True, exist_ok=True)
     output_path.write_text(
@@ -809,6 +843,7 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
     print("Sanitized report saved under logs/.")
 
     failing_statuses = {"failed", "error", "authorization_required", "quota_exceeded"}
+    # Return a failure code when a selected check did not complete successfully.
     return 1 if any(
         check.get("status") in failing_statuses
         for check in safe_report.get("checks", [])

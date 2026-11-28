@@ -9,12 +9,16 @@ import src.server as server_mod
 
 
 class _StubProvider(BaseYouTubeProvider):
+    """Provide predictable discovery and user-library data without network calls."""
+
     def extract_video_id(self, video_id_or_url: str) -> str:
+        """Return a stable test ID or reject the invalid test marker."""
         if "invalid" in video_id_or_url:
             raise ValueError("Invalid video id")
         return "vid12345678"
 
     def get_video_metadata(self, video_id_or_url: str) -> Dict[str, Any]:
+        """Return fixed metadata used by similarity and duration checks."""
         return {
             "video_id": "vid12345678",
             "title": "Distributed Systems Consensus",
@@ -25,6 +29,7 @@ class _StubProvider(BaseYouTubeProvider):
         }
 
     def search_candidate_videos(self, query: str, max_results: int = 10) -> List[Dict[str, Any]]:
+        """Return matching, duplicate, and over-limit candidates for tests."""
         return [
             {
                 "video_id": "vid12345678",
@@ -47,9 +52,11 @@ class _StubProvider(BaseYouTubeProvider):
         ][:max_results]
 
     def get_channel_metadata(self, channel_identifier: str) -> Dict[str, Any]:
+        """Return the stub channel for callers using the legacy method."""
         return {"channel_id": "UC1234567890123456789012", "title": "Systems Lab"}
 
     def resolve_channel_identifier(self, channel_identifier: str) -> Dict[str, Any]:
+        """Resolve any supported test input to the same stub channel."""
         return {
             "channel_id": "UC1234567890123456789012",
             "title": "Systems Lab",
@@ -58,6 +65,7 @@ class _StubProvider(BaseYouTubeProvider):
         }
 
     def search_candidate_channels(self, query: str, max_results: int = 10) -> List[Dict[str, Any]]:
+        """Return one similar channel with normalized public metadata."""
         return [
             {
                 "channel_id": "UCabcdefghijklmnopqrstuv",
@@ -68,12 +76,15 @@ class _StubProvider(BaseYouTubeProvider):
         ][:max_results]
 
     def get_user_liked_videos(self) -> List[Dict[str, Any]]:
+        """Return one liked video for collection-backed test cases."""
         return [self.get_video_metadata("vid12345678")]
 
     def get_user_subscriptions(self) -> List[Dict[str, Any]]:
+        """Return one subscription for collection-backed test cases."""
         return [{"channel_id": "UC1234567890123456789012", "channel_title": "Systems Lab"}]
 
     def get_user_playlists(self, include_videos: bool = True) -> List[Dict[str, Any]]:
+        """Return a playlist containing the stub video."""
         return [{"playlist_id": "pl1", "videos": [self.get_video_metadata("vid12345678")]}]
 
     def create_playlist_and_add_videos(
@@ -84,6 +95,7 @@ class _StubProvider(BaseYouTubeProvider):
         privacy_status: str = "private",
         selected_videos: List[Dict[str, Any]] | None = None,
     ) -> Dict[str, Any]:
+        """Simulate a successful write after a test explicitly confirms it."""
         selected = selected_videos or []
         added = [item["video_id"] for item in selected]
         return {
@@ -97,6 +109,7 @@ class _StubProvider(BaseYouTubeProvider):
 
 
 def test_get_similar_videos_tool():
+    """Ranks candidate videos and excludes the source video."""
     server_mod._pending_proposals.clear()
     server_mod.configure_services(
         provider=_StubProvider(),
@@ -110,6 +123,7 @@ def test_get_similar_videos_tool():
 
 
 def test_playlist_confirmation_gate_enforces_proposal_integrity():
+    """Rejects an edited proposal but accepts the exact proposal once."""
     server_mod._pending_proposals.clear()
     server_mod.configure_services(
         provider=_StubProvider(),
@@ -130,6 +144,7 @@ def test_playlist_confirmation_gate_enforces_proposal_integrity():
     proposal_id = prop_data["proposal_id"]
     proposal_obj = prop_data["proposal"]
 
+    # Changing any reviewed field must invalidate the confirmation digest.
     tampered = dict(proposal_obj)
     tampered["topic"] = "Tampered Topic"
     with pytest.raises(ValueError):
@@ -164,6 +179,7 @@ def test_playlist_confirmation_gate_enforces_proposal_integrity():
 
 
 def test_get_similar_channels_returns_metadata_ranked_fields():
+    """Returns ranked channel metadata with canonical URLs and reasons."""
     server_mod.configure_services(
         provider=_StubProvider(),
         quota_service=QuotaAndCacheService(daily_limit=1000, safety_reserve=100),
@@ -185,6 +201,7 @@ def test_get_similar_channels_returns_metadata_ranked_fields():
 
 
 def test_similar_channels_rank_uses_channel_title_and_description():
+    """Ranks the candidate whose title and description match the source."""
     class _RankedChannelProvider(_StubProvider):
         def search_candidate_channels(
             self,
@@ -222,6 +239,7 @@ def test_similar_channels_rank_uses_channel_title_and_description():
 def test_similar_channels_invalid_and_not_found_are_structured_and_cached_results_cost_nothing(
     tmp_path,
 ):
+    """Validates malformed IDs before quota and returns provider not-found errors."""
     class _NotFoundProvider(_StubProvider):
         def resolve_channel_identifier(self, _channel_identifier: str) -> Dict[str, Any]:
             raise YouTubeProviderError("CHANNEL_NOT_FOUND", "Channel was not found.")
@@ -255,6 +273,7 @@ def test_similar_channels_invalid_and_not_found_are_structured_and_cached_result
 
 
 def test_similar_channels_cache_does_not_reserve_quota_twice(tmp_path):
+    """Uses the cached channel result without reserving quota a second time."""
     quota = QuotaAndCacheService(
         daily_limit=1000,
         safety_reserve=100,
@@ -275,6 +294,7 @@ def test_similar_channels_cache_does_not_reserve_quota_twice(tmp_path):
 
 
 def test_quota_reservation_blocks_before_external_calls():
+    """Rejects an over-budget request before calling the provider."""
     class _CountingProvider(_StubProvider):
         def __init__(self) -> None:
             self.metadata_calls = 0
@@ -309,6 +329,7 @@ def test_quota_reservation_blocks_before_external_calls():
 
 
 def test_get_recommendations_uses_authorized_collections_and_never_watch_history():
+    """Builds ranked recommendations from collections without watch history."""
     server_mod.configure_services(
         provider=_StubProvider(),
         quota_service=QuotaAndCacheService(daily_limit=1000, safety_reserve=100),
@@ -324,6 +345,7 @@ def test_get_recommendations_uses_authorized_collections_and_never_watch_history
 
 
 def test_recommendations_and_analysis_report_empty_or_unavailable_collections():
+    """Reports empty and inaccessible collections instead of inventing data."""
     class _EmptyProvider(_StubProvider):
         def get_user_liked_videos(self) -> List[Dict[str, Any]]:
             return []
@@ -372,6 +394,7 @@ def test_recommendations_and_analysis_report_empty_or_unavailable_collections():
 
 
 def test_analyse_library_saves_snapshots_and_compares_previous():
+    """Compares the latest library snapshot with the previous saved snapshot."""
     server_mod._library_snapshots.clear()
     server_mod.configure_services(
         provider=_StubProvider(),
@@ -389,6 +412,7 @@ def test_analyse_library_saves_snapshots_and_compares_previous():
 
 
 def test_playlist_proposal_enforces_confirmed_language_metadata():
+    """Excludes candidates unless YouTube metadata confirms the requested language."""
     server_mod._pending_proposals.clear()
     server_mod.configure_services(
         provider=_StubProvider(),
@@ -410,6 +434,7 @@ def test_playlist_proposal_enforces_confirmed_language_metadata():
 
 
 def test_playlist_proposal_reports_duration_constraints_and_formatted_output():
+    """Enforces duration limits and formats selected video lengths."""
     server_mod._pending_proposals.clear()
     server_mod.configure_services(
         provider=_StubProvider(),
@@ -436,6 +461,7 @@ def test_playlist_proposal_reports_duration_constraints_and_formatted_output():
 
 
 def test_playlist_proposal_excludes_shorts_and_ultra_short_clips():
+    """Filters Shorts and clips under two minutes from an educational proposal."""
     class _ShortsStubProvider(_StubProvider):
         def search_candidate_videos(self, query: str, max_results: int = 10):
             return [
@@ -485,6 +511,7 @@ def test_playlist_proposal_excludes_shorts_and_ultra_short_clips():
 
 
 def test_playlist_confirmation_rejects_replayed_and_expired_proposals(monkeypatch):
+    """Prevents replaying a consumed proposal or confirming an expired one."""
     server_mod._pending_proposals.clear()
     server_mod.configure_services(
         provider=_StubProvider(),
@@ -537,6 +564,7 @@ def test_playlist_confirmation_rejects_replayed_and_expired_proposals(monkeypatc
 
 
 def test_untrusted_candidate_text_is_inert_and_does_not_confirm_playlist():
+    """Treats instruction-like titles and descriptions as inert metadata."""
     class _InjectionProvider(_StubProvider):
         def __init__(self) -> None:
             self.write_calls = 0
@@ -620,6 +648,7 @@ def test_untrusted_candidate_text_is_inert_and_does_not_confirm_playlist():
 
 
 def test_playlist_channel_required_is_reported_without_claiming_success():
+    """Reports a missing YouTube channel instead of claiming playlist creation."""
     class _NoChannelProvider(_StubProvider):
         def create_playlist_and_add_videos(
             self,
@@ -665,6 +694,7 @@ def test_playlist_channel_required_is_reported_without_claiming_success():
 
 
 def test_read_only_resources_are_registered_and_do_not_consume_proposals():
+    """Reads the pending proposal without consuming or mutating it."""
     server_mod._pending_proposals.clear()
     server_mod.configure_services(
         provider=_StubProvider(),
@@ -692,6 +722,7 @@ def test_read_only_resources_are_registered_and_do_not_consume_proposals():
 
 
 def test_sdk_sessions_isolate_proposals_and_snapshots_and_can_delete_own_data():
+    """Scopes snapshots and proposals to one session and deletes only its data."""
     class _Context:
         def __init__(self) -> None:
             self.session = object()
@@ -806,6 +837,7 @@ def test_sdk_sessions_isolate_proposals_and_snapshots_and_can_delete_own_data():
 
 
 def test_sdk_v2_callback_adapters_return_mcp_result_objects():
+    """Wraps handler results in MCP SDK response models."""
     server_mod.configure_services(
         provider=_StubProvider(),
         quota_service=QuotaAndCacheService(daily_limit=1000, safety_reserve=100),
@@ -835,3 +867,16 @@ def test_sdk_v2_callback_adapters_return_mcp_result_objects():
     assert len(resources_result.resources) == 2
     assert json.loads(call_result.content[0].text)["source_video_id"] == "vid12345678"
     assert json.loads(read_result.contents[0].text)["daily_limit"] == 1000
+
+
+def test_server_facade_keeps_split_state_and_patch_targets_synchronized(monkeypatch):
+    """Keep legacy server monkeypatches visible to the extracted handlers."""
+    from src import server_discovery, server_state
+
+    pending = {}
+    ranker = object()
+    monkeypatch.setattr(server_mod, "_pending_proposals", pending)
+    monkeypatch.setattr(server_mod, "rank_by_metadata_similarity", ranker)
+
+    assert server_state._pending_proposals is pending
+    assert server_discovery.rank_by_metadata_similarity is ranker

@@ -12,6 +12,7 @@ from src.demo_runner import (
 
 
 def test_load_env_file_preserves_existing_values_and_strips_quotes(tmp_path: Path):
+    """Loads quoted values but preserves settings already supplied by the process."""
     env_file = tmp_path / ".env"
     env_file.write_text(
         "# comment\n"
@@ -34,6 +35,7 @@ def test_load_env_file_preserves_existing_values_and_strips_quotes(tmp_path: Pat
 
 
 def test_secret_redactor_removes_configured_values_and_credential_patterns():
+    """Removes configured secrets, credential patterns, and personal email addresses."""
     redactor = SecretRedactor(["placeholder-secret-value"])
 
     result = redactor.text(
@@ -48,6 +50,7 @@ def test_secret_redactor_removes_configured_values_and_credential_patterns():
 
 
 def test_report_path_stays_inside_logs(tmp_path: Path):
+    """Accepts report files under logs and rejects paths outside that directory."""
     resolved = resolve_output_path(
         "logs/report.json",
         tmp_path,
@@ -60,6 +63,7 @@ def test_report_path_stays_inside_logs(tmp_path: Path):
 
 
 def test_parser_and_pytest_summary_support_evaluator_modes():
+    """Parses evaluator mode flags and extracts a readable pytest summary."""
     args = build_parser().parse_args(["--all", "--authorize", "--confirm-playlist"])
     assert args.all is True
     assert args.authorize is True
@@ -70,10 +74,11 @@ def test_parser_and_pytest_summary_support_evaluator_modes():
 
 
 def test_needs_browser_authorization_detection(monkeypatch: pytest.MonkeyPatch):
+    """Requests browser authorization only when saved credentials are unusable."""
     from src.demo_runner import needs_browser_authorization
     import src.oauth_auth as oauth_mod
 
-    # If valid credentials load, no browser authorization needed
+    # A usable saved grant lets the demo continue without opening a browser.
     class _ValidCreds:
         valid = True
         expired = False
@@ -81,7 +86,7 @@ def test_needs_browser_authorization_detection(monkeypatch: pytest.MonkeyPatch):
     monkeypatch.setattr(oauth_mod, "load_saved_credentials", lambda *a, **kw: _ValidCreds())
     assert needs_browser_authorization() is False
 
-    # If credentials raise or are invalid, browser authorization is needed
+    # Missing, expired, or unreadable credentials require re-authorization.
     monkeypatch.setattr(
         oauth_mod,
         "load_saved_credentials",
@@ -91,6 +96,7 @@ def test_needs_browser_authorization_detection(monkeypatch: pytest.MonkeyPatch):
 
 
 def test_demo_runner_uses_mit_lecture_seeds_and_offline_fixtures(monkeypatch: pytest.MonkeyPatch):
+    """Uses the fixed public lecture inputs and avoids network calls in tests."""
     from src.demo_runner import (
         DEFAULT_PLAYLIST_TOPIC,
         DemoRunner,
@@ -196,6 +202,7 @@ def test_demo_runner_uses_mit_lecture_seeds_and_offline_fixtures(monkeypatch: py
     runner.run_oauth_checks(confirm_playlist=False)
     runner.close()
 
+    # Both link checks and the playlist preview should reflect the fake provider.
     checks = runner.report["checks"]
     sim_video_checks = [c for c in checks if c["name"] == "get_similar_videos"]
     assert len(sim_video_checks) == 2

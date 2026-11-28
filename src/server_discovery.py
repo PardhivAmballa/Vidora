@@ -1,0 +1,194 @@
+"""Read-only video and channel discovery tool handlers."""
+
+import hashlib
+import json
+from typing import Any, Dict
+
+import mcp.types as types
+
+from src import server_state as _state
+from src.provider import YouTubeProviderError
+from src.quota import QuotaExceededError, YOUTUBE_API_METHOD_COSTS
+from src.similarity import rank_by_metadata_similarity
+
+
+def handle_tool(name: str, arguments: Dict[str, Any]) -> list[types.TextContent]:
+    """Run a video or channel discovery request."""
+    _provider = _state._provider
+    _quota_service = _state._quota_service
+    assert _provider is not None
+    assert _quota_service is not None
+    SEARCH_COST_ESTIMATE = _state.SEARCH_COST_ESTIMATE
+    _hydrate_video_results = _state._hydrate_video_results
+    _video_result = _state._video_result
+    _provider_error_result = _state._provider_error_result
+    _text_result = _state._text_result
+    provider = _provider
+    if name == "get_similar_videos":
+        # Validate and check cache before reserving quota or calling YouTube.
+        raw_video_id = arguments.get("video_id")
+        if not isinstance(raw_video_id, str) or not raw_video_id.strip():
+            raise ValueError("Missing or invalid required parameter: video_id")
+
+        top_k = arguments.get("top_k", 5)
+        if isinstance(top_k, bool) or not isinstance(top_k, int) or top_k < 1 or top_k > 25:
+            raise ValueError("Invalid parameter: top_k must be an integer between 1 and 25.")
+
+        video_id = _provider.extract_video_id(raw_video_id)
+        cache_key = f"similar:{video_id}:{top_k}"
+        cached = _quota_service.get_cached_entry(cache_key)
+        if cached is not None:
+            return [types.TextContent(type="text", text=cached)]
+
+        estimate = (
+            YOUTUBE_API_METHOD_COSTS["videos.list"]
+            + SEARCH_COST_ESTIMATE
+            + top_k * YOUTUBE_API_METHOD_COSTS["videos.list"]
+        )
+        try:
+            _quota_service.reserve_usage("get_similar_videos", estimate)
+            source_meta = _provider.get_video_metadata(video_id)
+            search_query = source_meta.get("title") or video_id
+            candidates = _provider.search_candidate_videos(
+                query=search_query,
+                max_results=max(top_k * 2, 10),
+            )
+        except QuotaExceededError as exc:
+            raise ValueError(f"Quota check failed: {exc}") from exc
+        except YouTubeProviderError as exc:
+            raise ValueError(f"Provider error ({exc.code}): {exc.message}") from exc
+
+        filtered_candidates = [c for c in candidates if c.get("video_id") != video_id]
+        # Compare only other videos, then enrich their display metadata.
+        ranked = _hydrate_video_results(
+            provider,
+            rank_by_metadata_similarity(source_meta, filtered_candidates, top_k=top_k)
+        )
+        for item in ranked:
+            score = float(item.get("similarity_score", 0.0))
+            item["reason"] = (
+                f"Ranked by TF-IDF metadata cosine similarity to the source video (score {score:.3f})."
+            )
+        source_video = _video_result(source_meta)
+        payload = json.dumps(
+            {
+                "source_video_id": video_id,
+                "source_video_url": source_video.get("url"),
+                "source_video": source_video,
+                "similar_videos": ranked,
+                "summary": {
+                    "returned_count": len(ranked),
+                    "top_k": top_k,
+                },
+                "quota": _quota_service.get_status(),
+            },
+            indent=2,
+        )
+        _quota_service.set_cached_entry(cache_key, payload, ttl_seconds=900)
+        return [types.TextContent(type="text", text=payload)]
+
+    if name == "get_similar_channels":
+        # Validate identifiers locally so malformed input costs no API quota.
+        raw_channel_id = arguments.get("channel_id")
+        if not isinstance(raw_channel_id, str) or not raw_channel_id.strip():
+            return _provider_error_result(
+                YouTubeProviderError(
+                    "INVALID_CHANNEL_ID",
+                    "Channel identifier must be a non-empty string.",
+                )
+            )
+        top_k = arguments.get("top_k", 5)
+        if isinstance(top_k, bool) or not isinstance(top_k, int) or not 1 <= top_k <= 25:
+            raise ValueError("Invalid parameter: top_k must be an integer between 1 and 25.")
+        try:
+            channel_kind = _provider.validate_channel_identifier(raw_channel_id)
+        except YouTubeProviderError as exc:
+            return _provider_error_result(exc)
+
+        cache_token = hashlib.sha256(
+            raw_channel_id.strip().casefold().encode("utf-8")
+        ).hexdigest()[:16]
+        cache_key = f"similar_channels:{cache_token}:{top_k}"
+        cached = _quota_service.get_cached_entry(cache_key)
+        if cached is not None:
+            return [types.TextContent(type="text", text=cached)]
+        resolution_cost = (
+            SEARCH_COST_ESTIMATE
+            if channel_kind == "alias"
+            else YOUTUBE_API_METHOD_COSTS["channels.list"]
+        )
+        estimate = (
+            SEARCH_COST_ESTIMATE
+            + resolution_cost
+            + 2 * YOUTUBE_API_METHOD_COSTS["channels.list"]
+        )
+        try:
+            _quota_service.reserve_usage("get_similar_channels", estimate)
+            source_channel = _provider.resolve_channel_identifier(raw_channel_id)
+            channel_id = source_channel["channel_id"]
+            query = " ".join(
+                field for field in (source_channel.get("title"), source_channel.get("description")) if field
+            ) or channel_id
+            candidates = _provider.search_candidate_channels(
+                query=query,
+                max_results=max(top_k * 2, 10),
+            )
+        except QuotaExceededError as exc:
+            return _text_result(
+                {
+                    "status": "quota_exceeded",
+                    "code": "QUOTA_EXCEEDED",
+                    "message": str(exc),
+                }
+            )
+        except YouTubeProviderError as exc:
+            return _provider_error_result(exc)
+
+        filtered = [
+            item for item in candidates
+            if item.get("channel_id") != channel_id
+        ]
+        # Similarity uses only public channel titles and descriptions.
+        ranked = rank_by_metadata_similarity(
+            source_channel,
+            filtered,
+            top_k=top_k,
+        )
+        similar_channels = []
+        for item in ranked:
+            similar_channels.append(
+                {
+                    "channel_id": item.get("channel_id", ""),
+                    "url": item.get("url") or (
+                        f"https://www.youtube.com/channel/{item.get('channel_id')}"
+                        if item.get("channel_id") else ""
+                    ),
+                    "title": item.get("title", ""),
+                    "similarity_score": item.get("similarity_score", 0.0),
+                    "rank": item.get("rank"),
+                    "reason": (
+                        "Cosine similarity over channel title and description metadata "
+                        f"(score {float(item.get('similarity_score', 0.0)):.3f})."
+                    ),
+                }
+            )
+        source_url = source_channel.get("url") or (
+            f"https://www.youtube.com/channel/{channel_id}"
+        )
+        payload = json.dumps(
+            {
+                "source_channel_id": channel_id,
+                "source_channel_url": source_url,
+                "source_channel_title": source_channel.get("title", ""),
+                "similar_channels": similar_channels,
+                "summary": {
+                    "returned_count": len(similar_channels),
+                    "top_k": top_k,
+                },
+                "quota": _quota_service.get_status(),
+            },
+            indent=2,
+        )
+        _quota_service.set_cached_entry(cache_key, payload, ttl_seconds=900)
+        return [types.TextContent(type="text", text=payload)]
+    raise ValueError(f"Unknown tool requested: {name}")
