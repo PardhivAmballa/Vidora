@@ -3,7 +3,7 @@
 
 <p align="center">
 
-**Team Wizards | Stage 2 Project**
+**Team Wizards**
 
 *AI-Assisted Software Development Life Cycle (SDLC)*
 
@@ -70,7 +70,11 @@ flowchart TB
 | Component | Responsibility |
 |---|---|
 | MCP Client | Receives user requests and displays results |
-| Vidora MCP Server | Validates requests, routes tools, and coordinates workflows |
+| Vidora MCP Server | Exposes MCP schemas and dispatches requests to focused handlers |
+| Shared Server State | Owns services, session-scoped state, common errors, and result formatting |
+| Discovery Handlers | Implements similar-video and similar-channel workflows |
+| Library Handlers | Implements recommendations, library analysis, and snapshot cleanup |
+| Playlist Handler | Builds constrained proposals and enforces explicit confirmation |
 | YouTube Provider Adapter | Communicates with the official YouTube Data API |
 | Similarity Engine | Performs TF-IDF-based metadata similarity and ranking |
 | Quota & Cache Service | Tracks API usage and manages caching |
@@ -106,6 +110,8 @@ Vidora exposes six MCP tools and two read-only resources.
 **Important:** The YouTube Data API does not provide a related-videos or related-channels endpoint. Vidora retrieves candidate content and calculates similarity locally using metadata.
 
 Vidora does not access or claim access to YouTube watch history.
+
+The `video-to-playlist` skill also gives a short, pre-confirmation analysis of the proposed selection using available titles, descriptions, durations, language metadata, and constraint notes. It does not infer video contents beyond that metadata or change the proposal. The exact proposal still requires explicit user confirmation before any playlist write.
 
 ### 3.2 Read-only Resources
 
@@ -143,6 +149,10 @@ Vidora/
 │
 ├── src/
 │   ├── server.py
+│   ├── server_state.py
+│   ├── server_discovery.py
+│   ├── server_library.py
+│   ├── server_playlist.py
 │   ├── demo_runner.py
 │   ├── provider.py
 │   ├── oauth_auth.py
@@ -640,7 +650,7 @@ Vidora follows an AI-assisted software development workflow using Agent Skills a
 | `brain-refine` | Organises notes into PARA, merges duplicates, and repairs links |
 | `brain-ingest` | Adds new research and technical knowledge to the vault |
 | `local-check` | Checks the local project setup, tests, server and read-only functionality |
-| `video-to-playlist` | Coordinates the video discovery, playlist proposal, confirmation and creation workflow |
+| `video-to-playlist` | Discovers videos, proposes constraints, briefly analyzes the proposed playlist, then requires explicit confirmation before creation |
 
 Each skill contains instructions for the AI agent to follow when performing its assigned workflow.
 
@@ -718,12 +728,3 @@ Vidora demonstrates how the Model Context Protocol can connect conversational AI
 By combining official YouTube API integration, metadata-based similarity, quota management, OAuth authentication, library analysis, and explicit playlist confirmation, Vidora provides a focused approach to educational video discovery and playlist curation.
 
 The project also demonstrates collaborative AI-assisted software development through modular implementation, architecture documentation, automated testing, Agent Skills, Architecture Decision Records, and a shared Second Brain.
-
----
-
-**Project:** Vidora — YouTube Video Intelligence MCP Server  
-**Team:** Wizards  
-**Stage:** Stage 2 — Design and Implementation  
-**Primary Language:** Python  
-**Integration Protocol:** Model Context Protocol (MCP)  
-**External Platform:** YouTube Data API v3

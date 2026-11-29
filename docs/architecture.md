@@ -16,9 +16,11 @@ The architecture is divided into clear functional boundaries:
 │ (MCP Tool Request / JSON-RPC over stdio)
 ▼
 [ Vidora MCP Server ] (src/server.py)
-├── Input Validation Middleware (NFR-SEC-5)
-├── Quota & Pre-flight Accounting (NFR-PERF-2)
-└── Confirmation Gate Controller (FR-5)
+├── MCP schemas, resources, SDK adapters & dispatch
+├── Shared state and formatting (src/server_state.py)
+├── Discovery handlers (src/server_discovery.py; FR-1, FR-2)
+├── Library handlers (src/server_library.py; FR-3, FR-4)
+└── Playlist proposal and confirmation (src/server_playlist.py; FR-5)
 │
 ├──────────────────────────────┐
 ▼                              ▼
@@ -30,8 +32,12 @@ The architecture is divided into clear functional boundaries:
 (External HTTPS API)            (Cosine Similarity Scoring)
 
 ### Component Responsibilities:
-* **MCP Client:** Conversational interface that collects user intent, renders structured results, and presents playlist proposals for explicit confirmation.
-* **Vidora MCP Server (`src/server.py`):** Exposes tools, registers handlers, validates incoming arguments, enforces security policies, and coordinates workflow execution.
+* **MCP Client:** Conversational interface that collects user intent, renders structured results, and presents a short metadata-grounded analysis of a playlist proposal before requesting explicit confirmation.
+* **MCP Entrypoint (`src/server.py`):** Exposes tool/resource schemas, adapts MCP SDK callbacks, dispatches requests to the appropriate handler module, and runs the stdio server.
+* **Shared Server State (`src/server_state.py`):** Owns provider/quota services, session-scoped proposal and snapshot state, common errors, and result-formatting helpers.
+* **Discovery Handlers (`src/server_discovery.py`):** Validate and execute similar-video and similar-channel discovery (FR-1 and FR-2).
+* **Library Handlers (`src/server_library.py`):** Execute recommendations, library analysis, snapshot comparisons, and session data cleanup (FR-3 and FR-4).
+* **Playlist Handler (`src/server_playlist.py`):** Applies playlist constraints and enforces the proposal digest, expiry, explicit confirmation, and safe write-result handling (FR-5).
 * **YouTube Provider Adapter (`src/provider.py`):** Encapsulates calls to the official YouTube Data API v3, isolating external API mechanics and error handling.
 * **Metadata Analysis Engine (`src/similarity.py`):** Computes TF-IDF feature matrices and cosine similarity locally over retrieved metadata.
 * **Quota & Cache Service:** Pre-flights API cost estimations against remaining daily budgets and optionally caches responses using SQLite.
@@ -44,17 +50,20 @@ The architecture is divided into clear functional boundaries:
 sequenceDiagram
     participant C as MCP Client
     participant S as Vidora MCP Server
+    participant D as Discovery Handler
     participant P as YouTube Provider
     participant Y as YouTube Data API v3
 
     C->>S: call_tool()
-    S->>S: validate args
-    S->>S: check quota budget
-    S->>P: get/search metadata
+    S->>S: validate args and dispatch
+    S->>D: get_similar_videos / get_similar_channels
+    D->>D: check quota and rank metadata
+    D->>P: get/search metadata
     P->>Y: HTTPS GET (v3)
     Y-->>P: JSON response
-    P-->>S: normalized metadata
-    S->>S: local scoring/rank
+    P-->>D: normalized metadata
+    D->>D: local scoring/rank
+    D-->>S: structured result
     S-->>C: TextContent result
 ```
 
@@ -111,5 +120,6 @@ sequenceDiagram
 
 ### State & Guard Highlights:
 * **Mandatory Confirmation Gate:** Playlist creation requires explicit user confirmation bound to the exact proposal and verified server-side.
+* **Short Proposal Analysis:** Before confirmation, the client briefly explains topic fit and constraint outcomes using only available video metadata; this analysis does not modify the proposal.
 * **No Silent Mutation:** Any change to the proposed items or constraints invalidates prior confirmation.
 * **Safe Reconciliation:** Partial item insertions and uncertain API outcomes are reported explicitly without falsely claiming complete success.
