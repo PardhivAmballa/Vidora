@@ -472,3 +472,54 @@ def test_e2e_quota_rejected_before_any_api_call(tmp_path):
     assert youtube_calls(tmp_path) == []
     assert out["quota"]["used_quota"] == 0
     assert out["quota"]["daily_limit"] == 150
+
+
+# --- E2E-6b: FR-5 ID-only confirmation over stdio --------------------------------------
+
+def test_e2e_playlist_id_only_confirmation(tmp_path):
+    async def body(session: ClientSession) -> Dict[str, Any]:
+        out: Dict[str, Any] = {}
+        proposal = await call_json(session, "create_constrained_playlist", dict(PLAYLIST_REQUEST))
+        out["proposal"] = proposal
+        confirmation = {"proposal_id": proposal["proposal_id"], "confirmed": True}
+
+        with pytest.raises(MCPError) as unconfirmed:
+            await session.call_tool("create_constrained_playlist", {"proposal_id": proposal["proposal_id"]})
+        out["unconfirmed_error"] = str(unconfirmed.value)
+        out["inserts_after_unconfirmed"] = len(inserts(tmp_path))
+
+        out["created"] = await call_json(session, "create_constrained_playlist", confirmation)
+        out["inserts_after_create"] = len(inserts(tmp_path))
+
+        with pytest.raises(MCPError) as replay:
+            await session.call_tool("create_constrained_playlist", confirmation)
+        out["replay_error"] = str(replay.value)
+        out["inserts_after_replay"] = len(inserts(tmp_path))
+        out["resource_after_create"] = await read_json(session, "vidora://playlist/proposal")
+        return out
+
+    out = run_session(tmp_path, body)
+    assert_isolated(tmp_path)
+
+    selected_ids = [item["video_id"] for item in out["proposal"]["proposal"]["selected_videos"]]
+    assert selected_ids == ["e2eSource01", "e2eRaftDeep", "e2eInjectio"]
+
+    # proposal_id without confirmed=true is not a confirmation and writes nothing.
+    assert "invalid required parameter: topic" in out["unconfirmed_error"]
+    assert out["inserts_after_unconfirmed"] == 0
+
+    created = out["created"]
+    assert created["status"] == "completed"
+    assert created["playlist_id"] == CREATED_PLAYLIST_ID
+    assert created["added_video_ids"] == selected_ids
+
+    write_calls = inserts(tmp_path)
+    assert len(write_calls) == 1 + len(selected_ids)
+    assert write_calls[0]["resource"] == "playlists"
+    assert write_calls[0]["params"]["body"]["snippet"]["title"] == PLAYLIST_REQUEST["topic"]
+    assert write_calls[0]["params"]["body"]["status"]["privacyStatus"] == "private"
+    assert [call["params"]["body"]["snippet"]["resourceId"]["videoId"] for call in write_calls[1:]] == selected_ids
+
+    assert "missing or unrecognized proposal_id" in out["replay_error"]
+    assert out["inserts_after_replay"] == out["inserts_after_create"] == 1 + len(selected_ids)
+    assert out["resource_after_create"]["status"] == "none"

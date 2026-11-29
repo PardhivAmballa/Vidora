@@ -13,6 +13,48 @@ from src import server_state as _state
 from src.provider import YouTubeProviderError
 from src.quota import QuotaExceededError, YOUTUBE_API_METHOD_COSTS
 
+# Language names accepted in place of a code. YouTube reports snippet.defaultLanguage and
+# snippet.defaultAudioLanguage as BCP-47 codes (for example "en" or "en-US").
+LANGUAGE_NAME_CODES = {
+    "english": "en",
+    "french": "fr",
+    "spanish": "es",
+    "german": "de",
+    "hindi": "hi",
+    "telugu": "te",
+    "tamil": "ta",
+    "japanese": "ja",
+}
+# A primary language subtag (2-3 letters) with optional subtags such as en-US, pt-BR, zh-Hant.
+_LANGUAGE_CODE_PATTERN = re.compile(r"[A-Za-z]{2,3}(?:-[A-Za-z0-9]{2,8})*")
+
+
+def _normalize_language(language: Any) -> str:
+    """Return the language code for a supported name or a well-formed code, or raise ValueError."""
+    if not isinstance(language, str) or not language.strip():
+        raise ValueError("Invalid parameter: language must be a non-empty string.")
+    value = language.strip()
+    named = LANGUAGE_NAME_CODES.get(value.casefold())
+    if named is not None:
+        return named
+    if not _LANGUAGE_CODE_PATTERN.fullmatch(value):
+        supported = ", ".join(name.capitalize() for name in LANGUAGE_NAME_CODES)
+        raise ValueError(
+            "Invalid parameter: language must be a code such as 'en', 'en-US' or 'pt-BR', "
+            f"or one of these names: {supported}."
+        )
+    primary, *subtags = value.split("-")
+    normalized = [primary.lower()]
+    for subtag in subtags:
+        if len(subtag) == 2:
+            normalized.append(subtag.upper())  # region, e.g. US
+        elif len(subtag) == 4 and subtag.isalpha():
+            normalized.append(subtag.title())  # script, e.g. Hant
+        else:
+            normalized.append(subtag.lower())
+    return "-".join(normalized)
+
+
 def _proposal_digest(proposal: Dict[str, Any]) -> str:
     """Hash a normalized proposal so confirmation can detect any edits."""
     canonical = json.dumps(proposal, sort_keys=True, separators=(",", ":"))
@@ -37,12 +79,19 @@ def handle_tool(name: str, arguments: Dict[str, Any], requester: object) -> list
     _check_user_authorization = _state._check_user_authorization
     if name == "create_constrained_playlist":
         # Confirmation must match the exact, recent proposal saved by Vidora.
+        # Only confirmed=true selects confirmation; then the stored proposal supplies the
+        # constraints, so topic and total_duration_minutes become optional cross-checks.
+        is_confirmation = arguments.get("confirmed") is True
         topic = arguments.get("topic")
-        if not isinstance(topic, str) or not topic.strip():
+        if (topic is not None or not is_confirmation) and (
+            not isinstance(topic, str) or not topic.strip()
+        ):
             raise ValueError("Missing or invalid required parameter: topic")
 
         total_duration = arguments.get("total_duration_minutes")
-        if isinstance(total_duration, bool) or not isinstance(total_duration, int) or total_duration <= 0:
+        if (total_duration is not None or not is_confirmation) and (
+            isinstance(total_duration, bool) or not isinstance(total_duration, int) or total_duration <= 0
+        ):
             raise ValueError("Invalid parameter: total_duration_minutes must be a positive integer.")
 
         max_video_len = arguments.get("max_video_length_minutes")
@@ -53,10 +102,9 @@ def handle_tool(name: str, arguments: Dict[str, Any], requester: object) -> list
         ):
             raise ValueError("Invalid parameter: max_video_length_minutes must be a positive integer.")
         language = arguments.get("language")
-        if language is not None and (
-            not isinstance(language, str) or not language.strip()
-        ):
-            raise ValueError("Invalid parameter: language must be a non-empty string.")
+        if language is not None:
+            # Normalize once, before any quota or API use; later steps compare this code.
+            language = _normalize_language(language)
         if "confirmed" in arguments and not isinstance(arguments["confirmed"], bool):
             raise ValueError("Invalid parameter: confirmed must be a boolean.")
 
@@ -65,9 +113,11 @@ def handle_tool(name: str, arguments: Dict[str, Any], requester: object) -> list
         supplied_proposal = arguments.get("proposal")
 
         if confirmed:
-            if not isinstance(proposal_id, str) or not isinstance(supplied_proposal, dict):
+            if not isinstance(proposal_id, str) or not proposal_id.strip():
+                raise ValueError("Confirmation rejected: proposal_id is required.")
+            if supplied_proposal is not None and not isinstance(supplied_proposal, dict):
                 raise ValueError(
-                    "Confirmation rejected: proposal_id and the exact proposal object are required."
+                    "Confirmation rejected: proposal, when supplied, must be the exact proposal object."
                 )
             now = time.time()
             with _proposal_lock:
@@ -80,21 +130,32 @@ def handle_tool(name: str, arguments: Dict[str, Any], requester: object) -> list
                 if entry.get("consuming"):
                     raise ValueError("Confirmation rejected: proposal confirmation is already being processed.")
                 expected_digest = entry["digest"]
-                actual_digest = _proposal_digest(supplied_proposal)
-                if actual_digest != expected_digest:
+                # The server's stored copy is what gets written; verify it is still the reviewed one.
+                stored_proposal = entry["proposal"]
+                if _proposal_digest(stored_proposal) != expected_digest:
+                    del _pending_proposals[proposal_id]
+                    raise ValueError(
+                        "Confirmation rejected: stored proposal failed its integrity check; "
+                        "generate a new proposal."
+                    )
+                # A resubmitted proposal is optional, but if present it must be the exact one.
+                if supplied_proposal is not None and _proposal_digest(supplied_proposal) != expected_digest:
                     raise ValueError(
                         "Confirmation rejected: proposal was modified after review; generate a new proposal."
                     )
                 if (
-                    supplied_proposal.get("topic") != topic.strip()
-                    or supplied_proposal.get("total_duration_minutes") != total_duration
+                    (topic is not None and stored_proposal.get("topic") != topic.strip())
+                    or (
+                        total_duration is not None
+                        and stored_proposal.get("total_duration_minutes") != total_duration
+                    )
                     or (
                         max_video_len is not None
-                        and supplied_proposal.get("max_video_length_minutes") != max_video_len
+                        and stored_proposal.get("max_video_length_minutes") != max_video_len
                     )
                     or (
                         language is not None
-                        and supplied_proposal.get("language") != language.strip()
+                        and stored_proposal.get("language") != language
                     )
                 ):
                     raise ValueError(
@@ -105,7 +166,7 @@ def handle_tool(name: str, arguments: Dict[str, Any], requester: object) -> list
             try:
                 # Check write access and quota before making any account changes.
                 _check_user_authorization(write=True)
-                raw_selected = supplied_proposal.get("selected_videos")
+                raw_selected = stored_proposal.get("selected_videos")
                 if not isinstance(raw_selected, list):
                     raise ValueError("Confirmation rejected: proposal has no selected video list.")
                 selected_videos: List[Dict[str, Any]] = []
@@ -163,7 +224,7 @@ def handle_tool(name: str, arguments: Dict[str, Any], requester: object) -> list
             requests_before = _state._requests_sent()
             try:
                 result = _provider.create_playlist_and_add_videos(
-                    title=topic.strip(),
+                    title=str(stored_proposal.get("topic") or "").strip(),
                     selected_videos=selected_videos,
                 )
             except YouTubeProviderError as exc:
@@ -357,7 +418,7 @@ def handle_tool(name: str, arguments: Dict[str, Any], requester: object) -> list
                     continue
                 if language is not None:
                     # Include a video only when its API metadata confirms the language.
-                    requested_language = language.strip().casefold()
+                    requested_language = language.casefold()
                     observed_languages = [
                         str(candidate.get(field) or "").casefold()
                         for field in (
@@ -403,7 +464,7 @@ def handle_tool(name: str, arguments: Dict[str, Any], requester: object) -> list
                 "topic": topic.strip(),
                 "total_duration_minutes": total_duration,
                 "max_video_length_minutes": max_video_len,
-                "language": language.strip() if language is not None else None,
+                "language": language,
                 "selected_videos": selected,
                 "selected_duration_minutes": round(used_minutes, 2),
                 "selected_duration_seconds": int(round(used_minutes * 60)),

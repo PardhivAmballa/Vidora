@@ -11,6 +11,43 @@ from src.provider import YouTubeProviderError
 from src.quota import QuotaExceededError, YOUTUBE_API_METHOD_COSTS
 from src.similarity import rank_by_metadata_similarity
 
+CHANNEL_QUERY_MAX_CHARS = 100
+CHANNEL_QUERY_DESCRIPTION_WORDS = 8
+
+
+def _clean_search_words(text: Any) -> list[str]:
+    """Split text into words safe for search.list q: no URLs, no | (OR) or leading - (NOT)."""
+    if not isinstance(text, str):
+        return []
+    words = []
+    for word in text.replace("|", " ").split():
+        if word.lower().startswith(("http://", "https://", "www.")):
+            continue
+        word = word.lstrip("-")
+        if word:
+            words.append(word)
+    return words
+
+
+def _channel_search_query(source_channel: Dict[str, Any]) -> str:
+    """Build a short candidate-search query: title, else first description words, else channel ID.
+
+    Ranking still compares full titles and descriptions; only the search query is bounded.
+    """
+    words = _clean_search_words(source_channel.get("title"))
+    if not words:
+        words = _clean_search_words(source_channel.get("description"))[:CHANNEL_QUERY_DESCRIPTION_WORDS]
+    if not words:
+        return str(source_channel.get("channel_id") or "")
+    query = " ".join(words)
+    if len(query) > CHANNEL_QUERY_MAX_CHARS:
+        cut = query[:CHANNEL_QUERY_MAX_CHARS]
+        # Keep whole words: drop a word cut in half unless the cut fell exactly on a space.
+        if query[CHANNEL_QUERY_MAX_CHARS] != " " and " " in cut:
+            cut = cut.rsplit(" ", 1)[0]
+        query = cut.rstrip()
+    return query
+
 
 def handle_tool(name: str, arguments: Dict[str, Any]) -> list[types.TextContent]:
     """Run a video or channel discovery request."""
@@ -129,9 +166,7 @@ def handle_tool(name: str, arguments: Dict[str, Any]) -> list[types.TextContent]
             _quota_service.reserve_usage("get_similar_channels", estimate)
             source_channel = _provider.resolve_channel_identifier(raw_channel_id)
             channel_id = source_channel["channel_id"]
-            query = " ".join(
-                field for field in (source_channel.get("title"), source_channel.get("description")) if field
-            ) or channel_id
+            query = _channel_search_query(source_channel) or channel_id
             candidates = _provider.search_candidate_channels(
                 query=query,
                 max_results=max(top_k * 2, 10),

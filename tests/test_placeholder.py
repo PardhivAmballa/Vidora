@@ -62,10 +62,9 @@ def test_list_tools_exposes_current_server_capabilities():
 
     tool_map = {tool.name: tool for tool in tools}
     assert tool_map["get_similar_videos"].input_schema["required"] == ["video_id"]
-    assert tool_map["create_constrained_playlist"].input_schema["required"] == [
-        "topic",
-        "total_duration_minutes",
-    ]
+    # Proposing still requires topic and total_duration_minutes (checked by the handler);
+    # confirming needs only proposal_id and confirmed=true, so the schema requires nothing.
+    assert tool_map["create_constrained_playlist"].input_schema["required"] == []
     assert tool_map["get_recommendations"].input_schema.get("required", []) == []
 
 

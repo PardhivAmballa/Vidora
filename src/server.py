@@ -22,6 +22,7 @@ try:
 except ImportError:
     from mcp.server import Server  # type: ignore
 
+from src.env_file import PROJECT_ENV_FILE, load_env_file
 from src.provider import BaseYouTubeProvider, YouTubeDataAPIV3Provider, YouTubeProviderError
 from src.quota import (
     YOUTUBE_API_METHOD_COSTS,
@@ -188,19 +189,60 @@ async def handle_list_tools(*_args: Any, **_kwargs: Any) -> list[types.Tool]:
         ),
         types.Tool(
             name="create_constrained_playlist",
-            description="Build a playlist proposal or execute creation only after explicit user confirmation.",
+            description=(
+                "Two stages. 1) Propose: send topic and total_duration_minutes (optionally "
+                "max_video_length_minutes and language); nothing is written and a proposal_id is returned "
+                "with the selected videos for the user to review. 2) Confirm: only after the user explicitly "
+                "approves that proposal, send proposal_id with confirmed=true. The playlist is created from "
+                "Vidora's stored copy of the reviewed proposal; it expires after 15 minutes and can be "
+                "confirmed once, only from the same MCP connection."
+            ),
             input_schema={
                 "type": "object",
                 "properties": {
-                    "topic": {"type": "string", "description": "Subject or topic for the playlist"},
-                    "total_duration_minutes": {"type": "integer", "description": "Maximum total duration budget"},
+                    "topic": {
+                        "type": "string",
+                        "description": (
+                            "Subject or topic for the playlist. Required to propose; optional when "
+                            "confirming, and then it must match the proposal."
+                        ),
+                    },
+                    "total_duration_minutes": {
+                        "type": "integer",
+                        "description": (
+                            "Maximum total duration budget. Required to propose; optional when "
+                            "confirming, and then it must match the proposal."
+                        ),
+                    },
                     "max_video_length_minutes": {"type": "integer", "description": "Maximum length per video"},
-                    "language": {"type": "string", "description": "Required confirmed video language"},
-                    "confirmed": {"type": "boolean", "description": "Explicit user confirmation flag"},
-                    "proposal_id": {"type": "string", "description": "Identifier of the reviewed proposal"},
-                    "proposal": {"type": "object", "description": "Exact proposal payload being confirmed"},
+                    "language": {
+                        "type": "string",
+                        "description": (
+                            "Required confirmed video language: a code such as 'en', 'en-US' or 'pt-BR', "
+                            "or one of English, French, Spanish, German, Hindi, Telugu, Tamil, Japanese. "
+                            "'en' also matches regional codes such as en-US; videos without language "
+                            "metadata are excluded."
+                        ),
+                    },
+                    "confirmed": {
+                        "type": "boolean",
+                        "description": (
+                            "Set to true only after the user explicitly confirms the reviewed proposal; "
+                            "requires proposal_id. Omit or false to create a proposal."
+                        ),
+                    },
+                    "proposal_id": {
+                        "type": "string",
+                        "description": "Identifier of the reviewed proposal; required when confirmed is true",
+                    },
+                    "proposal": {
+                        "type": "object",
+                        "description": (
+                            "Optional when confirming. If sent, it must exactly match the reviewed proposal."
+                        ),
+                    },
                 },
-                "required": ["topic", "total_duration_minutes"],
+                "required": [],
             },
         ),
         types.Tool(
@@ -422,5 +464,11 @@ async def main() -> None:
             server_instance.create_initialization_options(),
         )
 
-if __name__ == "__main__":
+def run_from_command_line() -> None:
+    """Load the project's local .env (without overriding set variables), then serve over stdio."""
+    load_env_file(PROJECT_ENV_FILE)
     asyncio.run(main())
+
+
+if __name__ == "__main__":
+    run_from_command_line()

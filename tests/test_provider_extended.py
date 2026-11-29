@@ -689,3 +689,81 @@ def test_fake_oauth_access_token_is_redacted():
     assert _FAKE_ACCESS_TOKEN not in mapped.message
     assert "ya29" + "." not in mapped.message
     assert "[REDACTED]" in mapped.message
+
+
+class _RecordingSearch(_Search):
+    def __init__(self, rows: List[Dict[str, Any]]):
+        super().__init__(rows)
+        self.calls: List[Dict[str, Any]] = []
+
+    def list(self, **params: Any) -> _Request:
+        self.calls.append(params)
+        return super().list(**params)
+
+
+class _RecordingChannels(_Channels):
+    def __init__(self, rows: List[Dict[str, Any]]):
+        super().__init__(rows)
+        self.calls: List[Dict[str, Any]] = []
+
+    def list(self, **params: Any) -> _Request:
+        self.calls.append(params)
+        return super().list(**params)
+
+
+def _recording_channel_client(
+    channels: List[Dict[str, Any]], search: List[Dict[str, Any]]
+) -> _ChannelClient:
+    client = _ChannelClient([], [])
+    client._channels = _RecordingChannels(channels)
+    client._search = _RecordingSearch(search)
+    return client
+
+
+def test_search_candidate_channels_builds_channel_search_request():
+    client = _recording_channel_client(
+        [_channel("UC1234567890123456789012", "Math", "@math")],
+        [{"id": {"kind": "youtube#channel", "channelId": "UC1234567890123456789012"}}],
+    )
+    provider = YouTubeDataAPIV3Provider(client=client)
+    provider.search_candidate_channels("  Google Developers  ", max_results=500)
+
+    assert client._search.calls == [
+        {"part": "snippet", "q": "Google Developers", "type": "channel", "maxResults": 50}
+    ]
+    assert client._channels.calls == [
+        {"part": "snippet,contentDetails", "id": "UC1234567890123456789012"}
+    ]
+
+
+def test_search_candidate_channels_empty_search_skips_hydration():
+    client = _recording_channel_client([_channel("UC1234567890123456789012", "Math", "@math")], [])
+    provider = YouTubeDataAPIV3Provider(client=client)
+
+    assert provider.search_candidate_channels("nothing matches") == []
+    assert len(client._search.calls) == 1
+    assert client._channels.calls == []
+    assert provider.requests_sent == 1
+
+
+def test_search_candidate_channels_keeps_search_order_drops_missing_and_duplicates():
+    first, second, missing = (
+        "UCbbbbbbbbbbbbbbbbbbbbbb",
+        "UCaaaaaaaaaaaaaaaaaaaaaa",
+        "UCcccccccccccccccccccccc",
+    )
+    client = _recording_channel_client(
+        # Hydration returns channels in a different order and omits the terminated one.
+        [_channel(second, "Second", "@second"), _channel(first, "First", "@first")],
+        [
+            {"id": {"channelId": first}},
+            {"id": {"channelId": missing}},
+            {"id": {"channelId": second}},
+            {"id": {"channelId": first}},
+            {"id": {"kind": "youtube#channel"}},
+        ],
+    )
+    results = YouTubeDataAPIV3Provider(client=client).search_candidate_channels("science")
+
+    assert [item["channel_id"] for item in results] == [first, second]
+    assert [call["id"] for call in client._channels.calls] == [f"{first},{missing},{second}"]

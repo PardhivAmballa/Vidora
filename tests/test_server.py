@@ -1658,3 +1658,552 @@ def test_read_tools_keep_read_only_authorization_instruction(tmp_path, monkeypat
         assert payload["status"] == "authorization_required"
         assert payload["next_step"] == expected
         assert "--write" not in payload["next_step"]
+
+
+def test_command_line_start_loads_project_env_without_overriding(tmp_path, monkeypatch):
+    """`python -m src.server` reads .env first; values already set by the launcher win."""
+    env_file = tmp_path / ".env"
+    env_file.write_text(
+        "YOUTUBE_API_KEY=placeholder-from-env-file\nVIDORA_SQLITE_PATH=from-file.sqlite\n",
+        encoding="utf-8",
+    )
+    monkeypatch.delenv("YOUTUBE_API_KEY", raising=False)
+    monkeypatch.setenv("VIDORA_SQLITE_PATH", "from-launcher.sqlite")
+    monkeypatch.setattr(server_mod, "PROJECT_ENV_FILE", env_file)
+    seen: Dict[str, Any] = {}
+
+    async def _fake_main() -> None:
+        import os
+
+        seen["key"] = os.environ.get("YOUTUBE_API_KEY")
+        seen["sqlite"] = os.environ.get("VIDORA_SQLITE_PATH")
+
+    monkeypatch.setattr(server_mod, "main", _fake_main)
+    server_mod.run_from_command_line()
+
+    assert seen == {"key": "placeholder-from-env-file", "sqlite": "from-launcher.sqlite"}
+
+
+def test_command_line_start_without_env_file_still_runs(tmp_path, monkeypatch):
+    monkeypatch.setattr(server_mod, "PROJECT_ENV_FILE", tmp_path / "missing.env")
+    calls: List[str] = []
+
+    async def _fake_main() -> None:
+        calls.append("main")
+
+    monkeypatch.setattr(server_mod, "main", _fake_main)
+    server_mod.run_from_command_line()
+    assert calls == ["main"]
+
+
+SOURCE_CHANNEL_ID = "UC1234567890123456789012"
+
+
+class _QueryRecordingChannelProvider(_StubProvider):
+    """Resolve to a configurable source channel and record each channel-search query."""
+
+    def __init__(self, source: Dict[str, Any], candidates: List[Dict[str, Any]] | None = None):
+        self.source = {"channel_id": SOURCE_CHANNEL_ID, **source}
+        self.candidates = candidates
+        self.queries: List[str] = []
+
+    def resolve_channel_identifier(self, channel_identifier: str) -> Dict[str, Any]:
+        return dict(self.source)
+
+    def search_candidate_channels(self, query: str, max_results: int = 10) -> List[Dict[str, Any]]:
+        self.queries.append(query)
+        if self.candidates is not None:
+            return list(self.candidates)
+        return super().search_candidate_channels(query, max_results)
+
+
+def _similar_channels_with(provider: _QueryRecordingChannelProvider) -> Dict[str, Any]:
+    server_mod.configure_services(
+        provider=provider,
+        quota_service=QuotaAndCacheService(daily_limit=1000, safety_reserve=100),
+    )
+    response = asyncio.run(
+        server_mod.handle_call_tool("get_similar_channels", {"channel_id": "@source", "top_k": 5})
+    )
+    return json.loads(response[0].text)
+
+
+def test_similar_channels_searches_with_short_clean_title_not_description():
+    """FR-2: the candidate search uses the title, without description text or search operators."""
+    long_description = (
+        "Subscribe for the latest news | tutorials | best practices -- updates from the team. "
+        "Visit https://developers.example.com/learn -no-spam " + "keyword " * 150
+    )
+    provider = _QueryRecordingChannelProvider(
+        {"title": "Google | Developers -Official", "description": long_description}
+    )
+    data = _similar_channels_with(provider)
+
+    assert provider.queries == ["Google Developers Official"]
+    assert data["similar_channels"], "candidates from the search must still be ranked and returned"
+
+
+def test_similar_channels_query_is_bounded_to_whole_words():
+    provider = _QueryRecordingChannelProvider({"title": "Lecture " * 30, "description": ""})
+    _similar_channels_with(provider)
+    (query,) = provider.queries
+    assert len(query) <= 100
+    assert query.split() == ["Lecture"] * len(query.split())
+
+
+def test_similar_channels_query_falls_back_to_first_description_words():
+    provider = _QueryRecordingChannelProvider(
+        {
+            "title": "  ",
+            "description": "| -Distributed systems https://x.example lectures on consensus "
+            "and fault tolerance for graduate students every week",
+        }
+    )
+    _similar_channels_with(provider)
+    assert provider.queries == ["Distributed systems lectures on consensus and fault tolerance"]
+
+
+def test_similar_channels_query_falls_back_to_channel_id():
+    provider = _QueryRecordingChannelProvider({"title": "", "description": None})
+    _similar_channels_with(provider)
+    assert provider.queries == [SOURCE_CHANNEL_ID]
+
+
+def test_similar_channels_search_returning_only_source_is_empty_not_an_error():
+    provider = _QueryRecordingChannelProvider(
+        {"title": "Systems Lab", "description": "Distributed systems education"},
+        candidates=[{"channel_id": SOURCE_CHANNEL_ID, "title": "Systems Lab", "description": ""}],
+    )
+    data = _similar_channels_with(provider)
+    assert data["source_channel_id"] == SOURCE_CHANNEL_ID
+    assert data["similar_channels"] == []
+    assert data["summary"]["returned_count"] == 0
+    assert "status" not in data
+
+
+# --- FR-5 language normalization (names and codes) ---
+
+from src.server_playlist import _normalize_language  # noqa: E402
+
+
+class _LanguageCatalogProvider(_CatalogProvider):
+    """Lookups return both YouTube language fields; a missing entry means no metadata."""
+
+    def get_video_metadata(self, video_id_or_url: str) -> Dict[str, Any]:
+        self.lookups.append(video_id_or_url)
+        entry = self.catalog[video_id_or_url]
+        return {
+            "video_id": video_id_or_url,
+            "title": entry.get("title", "Lecture"),
+            "duration": f"PT{entry['seconds']}S",
+            "default_language": entry.get("language", ""),
+            "default_audio_language": entry.get("audio_language", ""),
+        }
+
+
+def _language_catalog() -> List[Dict[str, Any]]:
+    return [
+        _video(0, 600, audio_language="en-US"),
+        _video(1, 600, language="en"),
+        _video(2, 600, language="fr"),
+        _video(3, 600),  # no language metadata at all
+    ]
+
+
+@pytest.mark.parametrize(
+    ("value", "expected"),
+    [
+        ("English", "en"), ("french", "fr"), ("SPANISH", "es"), ("German", "de"),
+        ("Hindi", "hi"), ("Telugu", "te"), ("Tamil", "ta"), (" Japanese ", "ja"),
+        ("en", "en"), ("EN", "en"), ("en-us", "en-US"), ("pt-BR", "pt-BR"), ("zh-hant", "zh-Hant"),
+    ],
+)
+def test_normalize_language_accepts_supported_names_and_codes(value, expected):
+    assert _normalize_language(value) == expected
+
+
+def test_language_name_english_selects_en_codes_and_excludes_others():
+    data, _ = _propose(
+        _LanguageCatalogProvider(_language_catalog()),
+        {"topic": "Machine Learning for Beginners", "total_duration_minutes": 60, "language": "English"},
+    )
+    proposal = data["proposal"]
+    assert data["status"] == "awaiting_confirmation"
+    assert proposal["language"] == "en"
+    assert [item["video_id"] for item in proposal["selected_videos"]] == ["cat00000000", "cat00000001"]
+    # Wrong language and missing language metadata both stay excluded, naming the requested code.
+    for video_id in ("cat00000002", "cat00000003"):
+        assert f"Excluded {video_id} because language 'en' could not be confirmed." in (
+            proposal["constraint_notes"]
+        )
+
+
+@pytest.mark.parametrize("value", ["English", "english", "EN", " en "])
+def test_language_names_and_codes_give_the_same_proposal(value):
+    arguments = {"topic": "Machine Learning", "total_duration_minutes": 60}
+    reference, _ = _propose(_LanguageCatalogProvider(_language_catalog()), {**arguments, "language": "en"})
+    data, _ = _propose(_LanguageCatalogProvider(_language_catalog()), {**arguments, "language": value})
+    assert data["proposal"] == reference["proposal"]
+
+
+@pytest.mark.parametrize("value", ["Klingonish", "en_US", "e", "english-US", "en-", "12", "", "  ", 42, True])
+def test_unsupported_or_malformed_language_is_rejected_before_quota_or_search(value):
+    provider = _LanguageCatalogProvider(_language_catalog())
+    quota = QuotaAndCacheService(daily_limit=10000, safety_reserve=0)
+    server_mod._pending_proposals.clear()
+    server_mod.configure_services(provider=provider, quota_service=quota)
+    with pytest.raises(ValueError, match="language"):
+        asyncio.run(
+            server_mod.handle_call_tool(
+                "create_constrained_playlist",
+                {"topic": "Machine Learning", "total_duration_minutes": 60, "language": value},
+            )
+        )
+    assert quota.get_status()["used_quota"] == 0
+    assert provider.search_limits == []
+    assert provider.lookups == []
+    assert server_mod._pending_proposals == {}
+
+
+@pytest.mark.parametrize(
+    ("requested", "observed", "selected"),
+    [
+        ("en", "en-GB", True),
+        ("English", "en-US", True),
+        ("pt", "pt-BR", True),
+        ("pt-br", "pt-BR", True),
+        ("en-US", "en-us", True),
+        ("en-US", "en-GB", False),
+        ("en-GB", "en", False),
+        ("fr", "en", False),
+        ("en", "eng", False),
+    ],
+)
+def test_language_region_matching_stays_strict(requested, observed, selected):
+    data, _ = _propose(
+        _LanguageCatalogProvider([_video(0, 600, language=observed)]),
+        {"topic": "Machine Learning", "total_duration_minutes": 60, "language": requested},
+    )
+    assert bool(data["proposal"]["selected_videos"]) is selected
+
+
+@pytest.mark.parametrize("confirm_language", ["English", "en", "EN"])
+def test_proposal_made_with_language_name_confirms_with_name_or_code(confirm_language):
+    data, _ = _propose(
+        _LanguageCatalogProvider(_language_catalog()),
+        {"topic": "Machine Learning", "total_duration_minutes": 60, "language": "English"},
+    )
+    confirm = {
+        "topic": "Machine Learning",
+        "total_duration_minutes": 60,
+        "confirmed": True,
+        "proposal_id": data["proposal_id"],
+        "proposal": data["proposal"],
+    }
+    # A different language is still a constraint mismatch and does not consume the proposal.
+    with pytest.raises(ValueError, match="do not match the reviewed proposal"):
+        asyncio.run(
+            server_mod.handle_call_tool("create_constrained_playlist", {**confirm, "language": "fr"})
+        )
+    result = json.loads(
+        asyncio.run(
+            server_mod.handle_call_tool(
+                "create_constrained_playlist", {**confirm, "language": confirm_language}
+            )
+        )[0].text
+    )
+    assert result["status"] == "completed"
+    assert result["proposal_id"] == data["proposal_id"]
+
+
+# --- FR-5 ID-only confirmation (proposal_id + confirmed=true) ---
+
+import threading  # noqa: E402
+
+from src.oauth_auth import WRITE_ACCESS_REQUIRED_MESSAGE  # noqa: E402
+
+ID_ONLY_REQUEST = {"topic": "Distributed Systems", "total_duration_minutes": 30}
+
+
+class _WriteRecordingProvider(_StubProvider):
+    """Record write-authorization checks and playlist writes; optionally block or deny auth."""
+
+    def __init__(self) -> None:
+        self.writes: List[Dict[str, Any]] = []
+        self.auth_error: YouTubeProviderError | None = None
+        self.on_auth_check = None
+
+    def check_authorization(self, write: bool = False) -> None:
+        if self.on_auth_check is not None:
+            self.on_auth_check()
+        if self.auth_error is not None:
+            raise self.auth_error
+
+    def create_playlist_and_add_videos(self, title: str, video_ids=None, description: str = "",
+                                       privacy_status: str = "private", selected_videos=None):
+        self.writes.append(
+            {"title": title, "video_ids": [item["video_id"] for item in selected_videos or []]}
+        )
+        return super().create_playlist_and_add_videos(
+            title, video_ids, description, privacy_status, selected_videos
+        )
+
+
+def _id_only_setup(requester: object | None = None):
+    provider = _WriteRecordingProvider()
+    quota = QuotaAndCacheService(daily_limit=10000, safety_reserve=0)
+    server_mod._pending_proposals.clear()
+    server_mod.configure_services(provider=provider, quota_service=quota)
+    kwargs = {} if requester is None else {"_requester": requester}
+    proposal = json.loads(
+        asyncio.run(
+            server_mod.handle_call_tool("create_constrained_playlist", dict(ID_ONLY_REQUEST), **kwargs)
+        )[0].text
+    )
+    assert proposal["status"] == "awaiting_confirmation"
+    assert proposal["proposal"]["selected_videos"], "the stub proposal must select videos"
+    return provider, quota, proposal
+
+
+def _confirm(arguments: Dict[str, Any], requester: object | None = None) -> Dict[str, Any]:
+    kwargs = {} if requester is None else {"_requester": requester}
+    return json.loads(
+        asyncio.run(server_mod.handle_call_tool("create_constrained_playlist", arguments, **kwargs))[0].text
+    )
+
+
+def _stored_ids(proposal: Dict[str, Any]) -> List[str]:
+    return [item["video_id"] for item in proposal["proposal"]["selected_videos"]]
+
+
+def test_id_only_confirmation_creates_playlist_from_stored_proposal():
+    provider, quota, proposal = _id_only_setup()
+    used_before = quota.get_status()["used_quota"]
+
+    result = _confirm({"proposal_id": proposal["proposal_id"], "confirmed": True})
+
+    assert result["status"] == "completed"
+    assert result["proposal_id"] == proposal["proposal_id"]
+    assert result["added_video_ids"] == _stored_ids(proposal)
+    assert provider.writes == [{"title": "Distributed Systems", "video_ids": _stored_ids(proposal)}]
+    assert quota.get_status()["used_quota"] > used_before  # write quota was reserved
+    assert server_mod._pending_proposals == {}
+
+
+def test_id_only_confirmation_writes_server_copy_not_client_copy():
+    provider, _, proposal = _id_only_setup()
+    expected_ids = _stored_ids(proposal)
+    # Edits to the client's copy of the response cannot reach the write.
+    proposal["proposal"]["selected_videos"].clear()
+    proposal["proposal"]["topic"] = "Something else"
+
+    result = _confirm({"proposal_id": proposal["proposal_id"], "confirmed": True})
+    assert result["status"] == "completed"
+    assert provider.writes == [{"title": "Distributed Systems", "video_ids": expected_ids}]
+
+
+def test_stored_proposal_changed_in_memory_fails_integrity_check():
+    provider, _, proposal = _id_only_setup()
+    server_mod._pending_proposals[proposal["proposal_id"]]["proposal"]["selected_videos"].pop()
+
+    with pytest.raises(ValueError, match="stored proposal failed its integrity check"):
+        _confirm({"proposal_id": proposal["proposal_id"], "confirmed": True})
+    assert provider.writes == []
+    assert proposal["proposal_id"] not in server_mod._pending_proposals
+
+
+@pytest.mark.parametrize(
+    ("proposal_id", "message"),
+    [
+        ("prop-000000000000-00000000", "missing or unrecognized proposal_id"),
+        ("", "proposal_id is required"),
+        ("   ", "proposal_id is required"),
+        (None, "proposal_id is required"),
+        (123, "proposal_id is required"),
+    ],
+)
+def test_id_only_confirmation_rejects_invalid_ids(proposal_id, message):
+    provider, quota, proposal = _id_only_setup()
+    used_before = quota.get_status()["used_quota"]
+    arguments: Dict[str, Any] = {"confirmed": True}
+    if proposal_id is not None:
+        arguments["proposal_id"] = proposal_id
+
+    with pytest.raises(ValueError, match=message):
+        _confirm(arguments)
+    assert provider.writes == []
+    assert quota.get_status()["used_quota"] == used_before
+    assert server_mod._pending_proposals[proposal["proposal_id"]]["consuming"] is False
+
+
+def test_id_only_confirmation_rejects_expired_proposal():
+    provider, _, proposal = _id_only_setup()
+    server_mod._pending_proposals[proposal["proposal_id"]]["expires_at"] = 0
+
+    with pytest.raises(ValueError, match="proposal has expired"):
+        _confirm({"proposal_id": proposal["proposal_id"], "confirmed": True})
+    assert provider.writes == []
+    assert proposal["proposal_id"] not in server_mod._pending_proposals
+
+
+def test_id_only_confirmation_rejects_another_connection_and_keeps_owner_proposal():
+    owner, intruder = object(), object()
+    provider, _, proposal = _id_only_setup(requester=owner)
+    confirmation = {"proposal_id": proposal["proposal_id"], "confirmed": True}
+
+    with pytest.raises(ValueError, match="missing or unrecognized proposal_id"):
+        _confirm(confirmation, requester=intruder)
+    assert provider.writes == []
+    assert server_mod._pending_proposals[proposal["proposal_id"]]["consuming"] is False
+
+    assert _confirm(confirmation, requester=owner)["status"] == "completed"
+    assert len(provider.writes) == 1
+
+
+def test_id_only_confirmation_cannot_be_replayed():
+    provider, _, proposal = _id_only_setup()
+    confirmation = {"proposal_id": proposal["proposal_id"], "confirmed": True}
+
+    assert _confirm(confirmation)["status"] == "completed"
+    with pytest.raises(ValueError, match="missing or unrecognized proposal_id"):
+        _confirm(confirmation)
+    assert len(provider.writes) == 1
+
+
+def test_concurrent_id_only_confirmations_write_once():
+    provider, _, proposal = _id_only_setup()
+    confirmation = {"proposal_id": proposal["proposal_id"], "confirmed": True}
+    entered, release = threading.Event(), threading.Event()
+
+    def _hold_first_confirmation() -> None:
+        entered.set()
+        assert release.wait(5)
+
+    provider.on_auth_check = _hold_first_confirmation
+    results: Dict[str, Any] = {}
+
+    def _first() -> None:
+        results["first"] = _confirm(confirmation)
+
+    worker = threading.Thread(target=_first)
+    worker.start()
+    try:
+        assert entered.wait(5)
+        provider.on_auth_check = None
+        with pytest.raises(ValueError, match="already being processed"):
+            _confirm(confirmation)
+    finally:
+        release.set()
+        worker.join(5)
+
+    assert results["first"]["status"] == "completed"
+    assert len(provider.writes) == 1
+
+
+def test_id_only_confirmation_without_write_access_keeps_proposal_pending():
+    provider, quota, proposal = _id_only_setup()
+    provider.auth_error = YouTubeProviderError("AUTH_REQUIRED", WRITE_ACCESS_REQUIRED_MESSAGE)
+    confirmation = {"proposal_id": proposal["proposal_id"], "confirmed": True}
+    used_before = quota.get_status()["used_quota"]
+
+    denied = _confirm(confirmation)
+    assert denied["status"] == "authorization_required"
+    assert "--authorize --write" in denied["next_step"]
+    assert provider.writes == []
+    assert quota.get_status()["used_quota"] == used_before
+    assert server_mod._pending_proposals[proposal["proposal_id"]]["consuming"] is False
+
+    provider.auth_error = None  # the user ran --authorize --write
+    assert _confirm(confirmation)["status"] == "completed"
+    assert len(provider.writes) == 1
+
+
+@pytest.mark.parametrize(
+    "override",
+    [
+        {"topic": "Other topic"},
+        {"total_duration_minutes": 45},
+        {"max_video_length_minutes": 5},
+        {"language": "fr"},
+    ],
+)
+def test_id_only_confirmation_rejects_mismatched_optional_fields(override):
+    provider, _, proposal = _id_only_setup()
+    with pytest.raises(ValueError, match="do not match the reviewed proposal"):
+        _confirm({"proposal_id": proposal["proposal_id"], "confirmed": True, **override})
+    assert provider.writes == []
+    assert server_mod._pending_proposals[proposal["proposal_id"]]["consuming"] is False
+
+
+def test_id_only_confirmation_accepts_matching_optional_fields():
+    provider, _, proposal = _id_only_setup()
+    result = _confirm(
+        {
+            "proposal_id": proposal["proposal_id"],
+            "confirmed": True,
+            "topic": "  Distributed Systems ",
+            "total_duration_minutes": 30,
+        }
+    )
+    assert result["status"] == "completed"
+    assert len(provider.writes) == 1
+
+
+@pytest.mark.parametrize(
+    ("override", "message"),
+    [
+        ({"topic": "  "}, "invalid required parameter: topic"),
+        ({"total_duration_minutes": "30"}, "total_duration_minutes must be a positive integer"),
+        ({"max_video_length_minutes": 0}, "max_video_length_minutes must be a positive integer"),
+        ({"language": "Klingonish"}, "language must be a code"),
+        ({"proposal": "not-an-object"}, "must be the exact proposal object"),
+    ],
+)
+def test_id_only_confirmation_still_validates_supplied_optional_fields(override, message):
+    provider, _, proposal = _id_only_setup()
+    with pytest.raises(ValueError, match=message):
+        _confirm({"proposal_id": proposal["proposal_id"], "confirmed": True, **override})
+    assert provider.writes == []
+
+
+def test_full_payload_confirmation_still_works_and_tampering_is_still_rejected():
+    provider, _, proposal = _id_only_setup()
+    tampered = json.loads(json.dumps(proposal["proposal"]))
+    tampered["selected_videos"] = tampered["selected_videos"][:-1]
+
+    with pytest.raises(ValueError, match="proposal was modified after review"):
+        _confirm({"proposal_id": proposal["proposal_id"], "confirmed": True, "proposal": tampered})
+    assert provider.writes == []
+
+    result = _confirm(
+        {**ID_ONLY_REQUEST, "confirmed": True, "proposal_id": proposal["proposal_id"],
+         "proposal": proposal["proposal"]}
+    )
+    assert result["status"] == "completed"
+    assert provider.writes == [{"title": "Distributed Systems", "video_ids": _stored_ids(proposal)}]
+
+
+@pytest.mark.parametrize("confirmed", [None, False, "true", 1])
+def test_proposal_id_without_explicit_true_confirmation_never_writes(confirmed):
+    provider, _, proposal = _id_only_setup()
+    arguments: Dict[str, Any] = {"proposal_id": proposal["proposal_id"]}
+    if confirmed is not None:
+        arguments["confirmed"] = confirmed
+
+    # Without confirmed=true this is a proposal request, which still requires a topic.
+    with pytest.raises(ValueError, match="invalid required parameter: topic"):
+        _confirm(arguments)
+    assert provider.writes == []
+    assert server_mod._pending_proposals[proposal["proposal_id"]]["consuming"] is False
+
+
+def test_playlist_tool_schema_documents_id_only_confirmation():
+    tools = {tool.name: tool for tool in asyncio.run(server_mod.handle_list_tools())}
+    tool = tools["create_constrained_playlist"]
+    assert tool.input_schema["required"] == []
+    assert "proposal_id with confirmed=true" in tool.description
+    assert "only after the user explicitly approves" in tool.description
+    properties = tool.input_schema["properties"]
+    assert "required when confirmed is true" in properties["proposal_id"]["description"]
+    assert properties["proposal"]["description"].startswith("Optional when confirming")
+    assert "Required to propose" in properties["topic"]["description"]
