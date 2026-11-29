@@ -880,3 +880,781 @@ def test_server_facade_keeps_split_state_and_patch_targets_synchronized(monkeypa
 
     assert server_state._pending_proposals is pending
     assert server_discovery.rank_by_metadata_similarity is ranker
+
+
+class _HttpFailure(Exception):
+    """Mimic a googleapiclient HttpError returned by YouTube."""
+
+    def __init__(self, status: int):
+        super().__init__(f"HTTP {status}")
+        self.resp = type("Response", (), {"status": status})()
+        self.content = b'{"error": {"message": "Not Found"}}'
+
+
+class _FailingYouTubeClient:
+    """Fake client whose requests reach "YouTube" and fail with an HTTP error."""
+
+    def __init__(self, status: int):
+        self.status = status
+
+    def videos(self):
+        return self
+
+    def search(self):
+        return self
+
+    def list(self, **_kwargs: Any):
+        return self
+
+    def execute(self):
+        raise _HttpFailure(self.status)
+
+
+def _configure_real_provider(provider: Any, daily_limit: int = 10000) -> QuotaAndCacheService:
+    quota = QuotaAndCacheService(daily_limit=daily_limit, safety_reserve=0)
+    server_mod._pending_proposals.clear()
+    server_mod.configure_services(provider=provider, quota_service=quota)
+    return quota
+
+
+def test_similar_videos_refunds_quota_when_no_request_reached_youtube(monkeypatch):
+    from src.provider import YouTubeDataAPIV3Provider
+
+    monkeypatch.delenv("YOUTUBE_API_KEY", raising=False)
+    provider = YouTubeDataAPIV3Provider(api_key=None)
+    quota = _configure_real_provider(provider)
+
+    with pytest.raises(ValueError, match="MISSING_API_KEY"):
+        asyncio.run(server_mod.handle_call_tool("get_similar_videos", {"video_id": "cQP8WApzIQQ"}))
+    assert provider.requests_sent == 0
+    assert quota.get_status()["used_quota"] == 0
+
+
+def test_similar_channels_refunds_quota_when_no_request_reached_youtube(monkeypatch):
+    from src.provider import YouTubeDataAPIV3Provider
+
+    monkeypatch.delenv("YOUTUBE_API_KEY", raising=False)
+    quota = _configure_real_provider(YouTubeDataAPIV3Provider(api_key=None))
+
+    response = asyncio.run(
+        server_mod.handle_call_tool(
+            "get_similar_channels", {"channel_id": "UC1234567890123456789012"}
+        )
+    )
+    assert json.loads(response[0].text)["code"] == "MISSING_API_KEY"
+    assert quota.get_status()["used_quota"] == 0
+
+
+def test_playlist_proposal_refunds_quota_when_no_request_reached_youtube(monkeypatch):
+    from src.provider import YouTubeDataAPIV3Provider
+
+    monkeypatch.delenv("YOUTUBE_API_KEY", raising=False)
+    quota = _configure_real_provider(YouTubeDataAPIV3Provider(api_key=None))
+
+    with pytest.raises(ValueError, match="MISSING_API_KEY"):
+        asyncio.run(
+            server_mod.handle_call_tool(
+                "create_constrained_playlist",
+                {"topic": "Raft consensus", "total_duration_minutes": 30},
+            )
+        )
+    assert quota.get_status()["used_quota"] == 0
+
+
+def test_confirmed_playlist_write_refunds_quota_when_write_fails_locally(tmp_path, monkeypatch):
+    from src.provider import YouTubeDataAPIV3Provider
+
+    class _FixtureSearchProvider(YouTubeDataAPIV3Provider):
+        """Serve fixture search results; playlist writes use the real OAuth path."""
+
+        def search_candidate_videos(self, query: str, max_results: int = 10):
+            return [
+                {"video_id": "abcdefghijk", "title": "Raft lecture", "duration": "PT10M"},
+                {"video_id": "bcdefghijkl", "title": "Paxos lecture", "duration": "PT12M"},
+            ]
+
+        def check_authorization(self, write: bool = False) -> None:
+            # The grant looked valid at check time but its token is gone at write time.
+            return None
+
+    monkeypatch.setenv("GOOGLE_OAUTH_TOKEN_FILE", str(tmp_path / "missing-token.json"))
+    provider = _FixtureSearchProvider(api_key="dummy")
+    quota = _configure_real_provider(provider)
+
+    proposal = json.loads(
+        asyncio.run(
+            server_mod.handle_call_tool(
+                "create_constrained_playlist",
+                {"topic": "Raft consensus", "total_duration_minutes": 30},
+            )
+        )[0].text
+    )
+    used_after_proposal = quota.get_status()["used_quota"]
+    assert len(proposal["proposal"]["selected_videos"]) == 2
+
+    result = json.loads(
+        asyncio.run(
+            server_mod.handle_call_tool(
+                "create_constrained_playlist",
+                {
+                    "topic": "Raft consensus",
+                    "total_duration_minutes": 30,
+                    "confirmed": True,
+                    "proposal_id": proposal["proposal_id"],
+                    "proposal": proposal["proposal"],
+                },
+            )
+        )[0].text
+    )
+    assert result["status"] == "authorization_required"
+    assert provider.requests_sent == 0
+    assert quota.get_status()["used_quota"] == used_after_proposal
+
+
+def test_quota_stays_charged_when_request_reached_youtube_and_failed():
+    from src.provider import YouTubeDataAPIV3Provider
+
+    provider = YouTubeDataAPIV3Provider(client=_FailingYouTubeClient(404), read_retries=0)
+    quota = _configure_real_provider(provider)
+
+    with pytest.raises(ValueError, match="NOT_FOUND"):
+        asyncio.run(server_mod.handle_call_tool("get_similar_videos", {"video_id": "cQP8WApzIQQ"}))
+    assert provider.requests_sent == 1
+    # videos.list + search.list + top_k (5) hydration lookups were reserved and stay charged.
+    assert quota.get_status()["used_quota"] == 1 + 100 + 5
+
+
+class _NoUsableWordsProvider(_StubProvider):
+    """Return metadata whose text is only stop words, emoji, or punctuation."""
+
+    def get_video_metadata(self, video_id_or_url: str) -> Dict[str, Any]:
+        return {"video_id": "vid12345678", "title": "Is It?", "description": "What is this"}
+
+    def search_candidate_videos(self, query: str, max_results: int = 10) -> List[Dict[str, Any]]:
+        return [
+            {"video_id": "stopword001", "title": "is it", "duration": "PT10M0S"},
+            {"video_id": "stopword002", "title": "what is this", "duration": "PT12M0S"},
+        ][:max_results]
+
+    def resolve_channel_identifier(self, channel_identifier: str) -> Dict[str, Any]:
+        return {"channel_id": "UC1234567890123456789012", "title": "\u2728", "description": ""}
+
+    def search_candidate_channels(self, query: str, max_results: int = 10) -> List[Dict[str, Any]]:
+        return [
+            {"channel_id": "UCaaaaaaaaaaaaaaaaaaaaaa", "title": "A", "description": "?"},
+            {"channel_id": "UCbbbbbbbbbbbbbbbbbbbbbb", "title": "is it", "description": ""},
+        ][:max_results]
+
+
+def test_similar_videos_returns_zero_scores_when_metadata_has_no_usable_words():
+    server_mod.configure_services(
+        provider=_NoUsableWordsProvider(),
+        quota_service=QuotaAndCacheService(daily_limit=1000, safety_reserve=0),
+    )
+    response = asyncio.run(
+        server_mod.handle_call_tool("get_similar_videos", {"video_id": "vid12345678"})
+    )
+    data = json.loads(response[0].text)
+    assert [item["video_id"] for item in data["similar_videos"]] == ["stopword001", "stopword002"]
+    assert all(item["similarity_score"] == 0.0 for item in data["similar_videos"])
+    assert data["summary"]["returned_count"] == 2
+
+
+def test_similar_channels_returns_zero_scores_when_metadata_has_no_usable_words():
+    server_mod.configure_services(
+        provider=_NoUsableWordsProvider(),
+        quota_service=QuotaAndCacheService(daily_limit=1000, safety_reserve=0),
+    )
+    response = asyncio.run(
+        server_mod.handle_call_tool(
+            "get_similar_channels", {"channel_id": "UC1234567890123456789012"}
+        )
+    )
+    data = json.loads(response[0].text)
+    assert [item["channel_id"] for item in data["similar_channels"]] == [
+        "UCaaaaaaaaaaaaaaaaaaaaaa",
+        "UCbbbbbbbbbbbbbbbbbbbbbb",
+    ]
+    assert all(item["similarity_score"] == 0.0 for item in data["similar_channels"])
+    assert data["summary"]["returned_count"] == 2
+
+
+class _PagedRequest:
+    def __init__(self, response: Dict[str, Any] | None = None, error: Exception | None = None):
+        self.response = response
+        self.error = error
+
+    def execute(self) -> Dict[str, Any]:
+        if self.error is not None:
+            raise self.error
+        assert self.response is not None
+        return self.response
+
+
+class _PagedResource:
+    """Serve one item per page; each page is one billable *.list request."""
+
+    def __init__(self, pages: int, make_item: Any, error_status: int | None = None):
+        self.pages = pages
+        self.make_item = make_item
+        self.error_status = error_status
+
+    def list(self, **params: Any) -> _PagedRequest:
+        if self.error_status is not None:
+            return _PagedRequest(error=_HttpFailure(self.error_status))
+        page = int(params.get("pageToken") or 0)
+        response: Dict[str, Any] = {"items": [self.make_item(page)] if self.pages else []}
+        if page + 1 < self.pages:
+            response["nextPageToken"] = str(page + 1)
+        return _PagedRequest(response)
+
+
+class _PagedLibraryClient:
+    def __init__(self, liked_pages: int, subscription_pages: int = 1, subscription_error: int | None = None):
+        self._videos = _PagedResource(
+            liked_pages,
+            lambda page: {
+                "id": f"liked{page:06d}",
+                "snippet": {"title": "Raft consensus lecture", "channelId": "UC1234567890123456789012"},
+                "contentDetails": {"duration": "PT20M"},
+            },
+        )
+        self._subscriptions = _PagedResource(
+            subscription_pages,
+            lambda page: {"id": f"sub{page}", "snippet": {"title": "Systems Lab", "resourceId": {"channelId": "UC1234567890123456789012"}}},
+            error_status=subscription_error,
+        )
+        self._playlists = _PagedResource(0, lambda page: {})
+
+    def videos(self) -> _PagedResource:
+        return self._videos
+
+    def subscriptions(self) -> _PagedResource:
+        return self._subscriptions
+
+    def playlists(self) -> _PagedResource:
+        return self._playlists
+
+
+class _LibraryProvider:
+    """Factory for a real provider whose search and lookups make no requests."""
+
+    @staticmethod
+    def build(client: Any) -> Any:
+        from src.provider import YouTubeDataAPIV3Provider
+
+        class _Provider(YouTubeDataAPIV3Provider):
+            def search_candidate_videos(self, query: str, max_results: int = 10):
+                return [{"video_id": "newvideo001", "title": "Paxos consensus lecture"}]
+
+            def get_video_metadata(self, video_id_or_url: str):
+                return {"video_id": video_id_or_url, "title": "Paxos consensus lecture"}
+
+        return _Provider(client=client, read_retries=0)
+
+
+def _sqlite_quota(tmp_path) -> tuple[QuotaAndCacheService, str]:
+    db_file = str(tmp_path / "vidora.db")
+    return QuotaAndCacheService(daily_limit=10000, safety_reserve=0, db_path=db_file), db_file
+
+
+def _ledger(db_file: str) -> List[tuple]:
+    import sqlite3
+
+    conn = sqlite3.connect(db_file)
+    rows = conn.execute("SELECT operation, actual_cost FROM quota_ledger ORDER BY id").fetchall()
+    conn.close()
+    return rows
+
+
+def _reopened_used_quota(db_file: str) -> int:
+    reopened = QuotaAndCacheService(daily_limit=10000, safety_reserve=0, db_path=db_file)
+    used = reopened.get_status()["used_quota"]
+    reopened.close()
+    return used
+
+
+_LIKED_ONLY = {"include_liked": True, "include_subscriptions": False, "include_playlists": False}
+
+
+def test_analyse_library_charges_actual_pages_beyond_estimate_and_survives_restart(tmp_path):
+    quota, db_file = _sqlite_quota(tmp_path)
+    provider = _LibraryProvider.build(_PagedLibraryClient(liked_pages=25))
+    server_mod.configure_services(provider=provider, quota_service=quota)
+
+    result = json.loads(asyncio.run(server_mod.handle_call_tool("analyse_library", _LIKED_ONLY))[0].text)
+    assert result["analysis"]["item_count"] == 25
+    assert provider.units_sent == 25
+    assert quota.get_status()["used_quota"] == 25
+    quota.close()
+
+    assert _ledger(db_file) == [("analyse_library", 10), ("analyse_library:library_overrun", 15)]
+    assert _reopened_used_quota(db_file) == 25
+
+
+def test_analyse_library_keeps_estimate_when_actual_pages_are_fewer():
+    quota = QuotaAndCacheService(daily_limit=10000, safety_reserve=0)
+    provider = _LibraryProvider.build(_PagedLibraryClient(liked_pages=2))
+    server_mod.configure_services(provider=provider, quota_service=quota)
+
+    asyncio.run(server_mod.handle_call_tool("analyse_library", _LIKED_ONLY))
+    assert provider.units_sent == 2
+    assert quota.get_status()["used_quota"] == 10
+
+
+def test_recommendations_charge_actual_library_pages_without_double_counting_search():
+    quota = QuotaAndCacheService(daily_limit=10000, safety_reserve=0)
+    provider = _LibraryProvider.build(_PagedLibraryClient(liked_pages=40))
+    server_mod.configure_services(provider=provider, quota_service=quota)
+
+    result = json.loads(asyncio.run(server_mod.handle_call_tool("get_recommendations", {}))[0].text)
+    assert result["status"] == "completed"
+    # 40 liked pages + 1 subscriptions page + 1 playlists page.
+    assert provider.units_sent == 42
+    # Up-front estimate (3 * 10 reads + 100 search + 5 lookups) plus 12 read overrun.
+    assert quota.get_status()["used_quota"] == 135 + (42 - 30)
+
+
+def test_auth_failure_after_library_pages_keeps_reads_charged_without_refund(tmp_path):
+    quota, db_file = _sqlite_quota(tmp_path)
+    provider = _LibraryProvider.build(_PagedLibraryClient(liked_pages=40, subscription_error=401))
+    server_mod.configure_services(provider=provider, quota_service=quota)
+
+    result = json.loads(asyncio.run(server_mod.handle_call_tool("get_recommendations", {}))[0].text)
+    assert result["status"] == "authorization_required"
+    # 40 liked pages plus the rejected subscriptions request both reached YouTube.
+    assert provider.units_sent == 41
+    assert quota.get_status()["used_quota"] == 135 + (41 - 30)
+    quota.close()
+
+    operations = [operation for operation, _ in _ledger(db_file)]
+    assert not any(operation.endswith(":refund") for operation in operations)
+    assert _reopened_used_quota(db_file) == 146
+
+
+def test_library_auth_failure_before_any_request_is_refunded_without_overrun(tmp_path, monkeypatch):
+    from src.provider import YouTubeDataAPIV3Provider
+
+    class _TokenGoneProvider(YouTubeDataAPIV3Provider):
+        def check_authorization(self, write: bool = False) -> None:
+            return None
+
+    monkeypatch.setenv("GOOGLE_OAUTH_TOKEN_FILE", str(tmp_path / "missing-token.json"))
+    quota, db_file = _sqlite_quota(tmp_path)
+    provider = _TokenGoneProvider(api_key="dummy")
+    server_mod.configure_services(provider=provider, quota_service=quota)
+
+    result = json.loads(asyncio.run(server_mod.handle_call_tool("analyse_library", {}))[0].text)
+    assert result["status"] == "authorization_required"
+    assert provider.requests_sent == 0
+    assert quota.get_status()["used_quota"] == 0
+    quota.close()
+
+    assert _ledger(db_file) == [("analyse_library", 30), ("analyse_library:refund", -30)]
+    assert _reopened_used_quota(db_file) == 0
+
+
+class _CatalogProvider(_StubProvider):
+    """Search returns IDs only (like YouTube); lookups supply duration and language."""
+
+    def __init__(self, catalog: List[Dict[str, Any]]):
+        self.catalog = {entry["video_id"]: entry for entry in catalog}
+        self.order = [entry["video_id"] for entry in catalog]
+        self.search_limits: List[int] = []
+        self.lookups: List[str] = []
+
+    def search_candidate_videos(self, query: str, max_results: int = 10) -> List[Dict[str, Any]]:
+        self.search_limits.append(max_results)
+        return [
+            {"video_id": video_id, "title": self.catalog[video_id].get("title", "Lecture")}
+            for video_id in self.order
+        ][:max_results]
+
+    def get_video_metadata(self, video_id_or_url: str) -> Dict[str, Any]:
+        self.lookups.append(video_id_or_url)
+        entry = self.catalog[video_id_or_url]
+        return {
+            "video_id": video_id_or_url,
+            "title": entry.get("title", "Lecture"),
+            "duration": f"PT{entry['seconds']}S",
+            "default_language": entry.get("language", "en"),
+        }
+
+
+def _video(index: int, seconds: int, **extra: Any) -> Dict[str, Any]:
+    return {"video_id": f"cat{index:08d}", "seconds": seconds, **extra}
+
+
+def _propose(provider: Any, arguments: Dict[str, Any]) -> tuple[Dict[str, Any], QuotaAndCacheService]:
+    quota = QuotaAndCacheService(daily_limit=10000, safety_reserve=0)
+    server_mod._pending_proposals.clear()
+    server_mod.configure_services(provider=provider, quota_service=quota)
+    response = asyncio.run(server_mod.handle_call_tool("create_constrained_playlist", arguments))
+    return json.loads(response[0].text), quota
+
+
+def test_playlist_proposal_requests_fifty_search_results():
+    provider = _CatalogProvider([_video(1, 600)])
+    _propose(provider, {"topic": "Raft consensus", "total_duration_minutes": 30})
+    assert provider.search_limits == [50]
+
+
+def test_playlist_proposal_fills_from_results_beyond_the_first_ten():
+    catalog = (
+        [_video(i, 60) for i in range(4)]  # Shorts / clips under 120 s
+        + [_video(i, 3600) for i in range(4, 7)]  # over max_video_length_minutes
+        + [_video(i, 600, language="fr") for i in range(7, 10)]  # wrong language
+        + [_video(i, 600) for i in range(10, 20)]  # eligible, positions 11-20
+    )
+    data, _ = _propose(
+        _CatalogProvider(catalog),
+        {
+            "topic": "Raft consensus",
+            "total_duration_minutes": 60,
+            "max_video_length_minutes": 20,
+            "language": "en",
+        },
+    )
+    selected = [item["video_id"] for item in data["proposal"]["selected_videos"]]
+    # None of the first ten qualify; the budget is filled in search order from position 11.
+    assert selected == [f"cat{i:08d}" for i in range(10, 16)]
+    assert data["proposal"]["selected_duration_minutes"] == 60
+    assert data["status"] == "awaiting_confirmation"
+
+
+def test_playlist_proposal_stops_lookups_once_budget_is_full():
+    provider = _CatalogProvider([_video(i, 600) for i in range(30)])
+    data, quota = _propose(provider, {"topic": "Raft consensus", "total_duration_minutes": 30})
+
+    assert [item["video_id"] for item in data["proposal"]["selected_videos"]] == [
+        "cat00000000",
+        "cat00000001",
+        "cat00000002",
+    ]
+    assert provider.lookups == ["cat00000000", "cat00000001", "cat00000002"]
+    assert quota.get_status()["used_quota"] == 100 + 3
+    assert data["proposal"]["constraint_notes"][-1] == (
+        "Stopped reviewing 27 remaining candidates because the duration budget is full."
+    )
+
+
+def test_playlist_early_stop_respects_shorts_and_two_minute_boundary():
+    # Shorts requested: 90 s clips still fit when under 2 minutes remain.
+    shorts = _CatalogProvider([_video(i, 90, title="Python #shorts") for i in range(5)])
+    data, _ = _propose(shorts, {"topic": "python shorts", "total_duration_minutes": 3})
+    assert len(data["proposal"]["selected_videos"]) == 2
+    assert shorts.lookups == ["cat00000000", "cat00000001"]
+    assert data["proposal"]["constraint_notes"][-1].startswith("Stopped reviewing 3 remaining")
+
+    # Shorts not requested: exactly 2 minutes left still admits a 120 s video.
+    exact = _CatalogProvider([_video(0, 180), _video(1, 120), _video(2, 600)])
+    data, _ = _propose(exact, {"topic": "Raft consensus", "total_duration_minutes": 5})
+    assert [item["video_id"] for item in data["proposal"]["selected_videos"]] == [
+        "cat00000000",
+        "cat00000001",
+    ]
+    assert exact.lookups == ["cat00000000", "cat00000001"]
+
+    # Shorts not requested: under 2 minutes left, so no eligible video can fit.
+    early = _CatalogProvider([_video(0, 150), _video(1, 600), _video(2, 600)])
+    data, _ = _propose(early, {"topic": "Raft consensus", "total_duration_minutes": 4})
+    assert early.lookups == ["cat00000000"]
+    assert data["proposal"]["constraint_notes"][-1].startswith("Stopped reviewing 2 remaining")
+
+
+class _DatedLibraryProvider(_StubProvider):
+    """Library data carrying the activity dates YouTube reports, relative to now."""
+
+    def __init__(self):
+        from datetime import datetime, timedelta, timezone
+
+        now = datetime.now(timezone.utc)
+        self.dates = {
+            "added_recent": (now - timedelta(days=3)).isoformat(),
+            "added_ten_days": (now - timedelta(days=10)).isoformat(),
+            "subscribed_recent": (now - timedelta(days=5)).isoformat(),
+        }
+        self.calls = 0
+
+    def get_user_subscriptions(self) -> List[Dict[str, Any]]:
+        self.calls += 1
+        return [{"channel_id": "UC1234567890123456789012", "subscribed_at": self.dates["subscribed_recent"]}]
+
+    def get_user_playlists(self, include_videos: bool = True) -> List[Dict[str, Any]]:
+        self.calls += 1
+        video = self.get_video_metadata("vid12345678")
+        return [{
+            "playlist_id": "pl1",
+            "videos": [
+                {**video, "added_to_playlist_at": self.dates["added_recent"]},
+                {**video, "video_id": "vid00000002", "added_to_playlist_at": self.dates["added_ten_days"]},
+            ],
+        }]
+
+
+def _analyse(provider: Any, arguments: Dict[str, Any]) -> tuple[Dict[str, Any], QuotaAndCacheService]:
+    quota = QuotaAndCacheService(daily_limit=1000, safety_reserve=0)
+    server_mod._library_snapshots.clear()
+    server_mod.configure_services(provider=provider, quota_service=quota)
+    response = asyncio.run(server_mod.handle_call_tool("analyse_library", arguments))
+    return json.loads(response[0].text), quota
+
+
+def test_analyse_library_date_comparison_works_on_first_call_with_period_days():
+    data, _ = _analyse(_DatedLibraryProvider(), {})
+    comparison = data["analysis"]["date_period_comparison"]
+    assert comparison["status"] == "completed"
+    assert comparison["period_days"] == 30
+    assert comparison["playlist_additions"]["current_count"] == 2
+    assert comparison["new_subscriptions"]["current_count"] == 1
+    assert data["summary"]["date_period_comparison_status"] == "completed"
+
+    weekly, _ = _analyse(_DatedLibraryProvider(), {"period_days": 7})
+    additions = weekly["analysis"]["date_period_comparison"]["playlist_additions"]
+    # 3 days ago is in the last 7 days; 10 days ago is in the 7 days before that.
+    assert (additions["current_count"], additions["previous_count"]) == (1, 1)
+
+    # An unrequested collection is reported as unavailable, not as zero activity.
+    partial, _ = _analyse(_DatedLibraryProvider(), {"include_subscriptions": False})
+    partial_comparison = partial["analysis"]["date_period_comparison"]
+    assert partial_comparison["status"] == "incomplete"
+    assert partial_comparison["new_subscriptions"]["status"] == "unavailable"
+
+
+@pytest.mark.parametrize("bad_value", [0, 366, "30", True, 1.5, None])
+def test_analyse_library_rejects_invalid_period_days_before_reserving_quota(bad_value):
+    provider = _DatedLibraryProvider()
+    quota = QuotaAndCacheService(daily_limit=1000, safety_reserve=0)
+    server_mod.configure_services(provider=provider, quota_service=quota)
+    with pytest.raises(ValueError, match="period_days must be an integer between 1 and 365"):
+        asyncio.run(server_mod.handle_call_tool("analyse_library", {"period_days": bad_value}))
+    assert quota.get_status()["used_quota"] == 0
+    assert provider.calls == 0
+
+
+def test_snapshot_comparison_is_unchanged_alongside_date_comparison():
+    server_mod._library_snapshots.clear()
+    server_mod.configure_services(
+        provider=_DatedLibraryProvider(),
+        quota_service=QuotaAndCacheService(daily_limit=1000, safety_reserve=100),
+    )
+    first = json.loads(asyncio.run(server_mod.handle_call_tool("analyse_library", {}))[0].text)
+    second = json.loads(
+        asyncio.run(
+            server_mod.handle_call_tool("analyse_library", {"compare_to_previous": True})
+        )[0].text
+    )
+    assert first["analysis"]["period_comparison"]["status"] == "not_requested"
+    assert second["analysis"]["period_comparison"]["status"] == "completed"
+    assert first["summary"]["period_comparison_status"] == "not_requested"
+    assert second["analysis"]["date_period_comparison"]["status"] == "completed"
+    assert len(server_mod._library_snapshots) == 2
+
+
+def test_analyse_library_schema_declares_period_days_bounds():
+    tools = {tool.name: tool for tool in asyncio.run(server_mod.handle_list_tools())}
+    schema = tools["analyse_library"].input_schema["properties"]["period_days"]
+    assert (schema["type"], schema["minimum"], schema["maximum"], schema["default"]) == (
+        "integer", 1, 365, 30
+    )
+
+
+class _PerRequestSession:
+    """Mimic MCP SDK 2.x: a new session proxy per request wrapping one connection."""
+
+    def __init__(self, connection: Any):
+        self._connection = connection
+
+
+class _RequestContext:
+    def __init__(self, session: Any):
+        self.session = session
+
+
+class _CallParams:
+    def __init__(self, name: str, arguments: Dict[str, Any]):
+        self.name = name
+        self.arguments = arguments
+
+
+def test_requester_is_stable_across_per_request_sessions_on_one_connection():
+    connection = object()
+    first = server_mod._requester_from_context(_RequestContext(_PerRequestSession(connection)))
+    second = server_mod._requester_from_context(_RequestContext(_PerRequestSession(connection)))
+    assert first is second is connection
+
+
+def test_requester_differs_for_different_connections():
+    first = server_mod._requester_from_context(_RequestContext(_PerRequestSession(object())))
+    second = server_mod._requester_from_context(_RequestContext(_PerRequestSession(object())))
+    assert first is not second
+
+
+def test_requester_falls_back_to_session_or_local_requester():
+    from src import server_state
+
+    plain_session = object()  # existing fake contexts and SDK 1.x sessions
+    assert server_mod._requester_from_context(_RequestContext(plain_session)) is plain_session
+    none_connection = _PerRequestSession(None)
+    assert server_mod._requester_from_context(_RequestContext(none_connection)) is none_connection
+    assert server_mod._requester_from_context(_RequestContext(None)) is server_state._LOCAL_REQUESTER
+    assert server_mod._requester_from_context(object()) is server_state._LOCAL_REQUESTER
+
+
+def test_per_request_sessions_share_proposals_and_snapshots_only_within_a_connection():
+    server_mod._pending_proposals.clear()
+    server_mod._library_snapshots.clear()
+    server_mod.configure_services(
+        provider=_StubProvider(),
+        quota_service=QuotaAndCacheService(daily_limit=5000, safety_reserve=100),
+    )
+    connection_a, connection_b = object(), object()
+
+    def call(connection: Any, name: str, arguments: Dict[str, Any]) -> Any:
+        # Every call gets a fresh session proxy, as MCP SDK 2.x does.
+        context = _RequestContext(_PerRequestSession(connection))
+        return asyncio.run(server_mod._sdk_call_tool(context, _CallParams(name, arguments)))
+
+    request = {"topic": "Distributed systems", "total_duration_minutes": 60}
+    proposal = json.loads(call(connection_a, "create_constrained_playlist", request).content[0].text)
+    confirmation = {
+        **request,
+        "confirmed": True,
+        "proposal_id": proposal["proposal_id"],
+        "proposal": proposal["proposal"],
+    }
+
+    # Another connection cannot see or confirm connection A's proposal.
+    with pytest.raises(ValueError, match="missing or unrecognized proposal_id"):
+        call(connection_b, "create_constrained_playlist", confirmation)
+    deleted_by_b = json.loads(call(connection_b, "delete_user_data", {}).content[0].text)
+    assert deleted_by_b["deleted_pending_proposals"] == 0
+
+    # A later request on connection A, with a new session proxy, confirms it.
+    created = json.loads(call(connection_a, "create_constrained_playlist", confirmation).content[0].text)
+    assert created["status"] == "completed"
+
+    call(connection_a, "analyse_library", {})
+    compared_a = json.loads(call(connection_a, "analyse_library", {"compare_to_previous": True}).content[0].text)
+    compared_b = json.loads(call(connection_b, "analyse_library", {"compare_to_previous": True}).content[0].text)
+    assert compared_a["analysis"]["period_comparison"]["status"] == "completed"
+    assert compared_b["analysis"]["period_comparison"]["status"] == "not_performed"
+
+
+# --- Step 10: read-only default scope and write-on-demand for playlist confirmation -------
+
+READ_ONLY_SCOPE = "https://www.googleapis.com/auth/youtube.readonly"
+YOUTUBE_SCOPE = "https://www.googleapis.com/auth/youtube"
+
+
+class _ScopedOAuthCredentials:
+    def __init__(self, scopes: List[str], client_id: str = "client-1"):
+        self.valid = True
+        self.expired = False
+        self.refresh_token = "refresh-placeholder"
+        self.scopes = scopes
+        self.client_id = client_id
+        self.account = ""
+
+
+def _oauth_provider(tmp_path, monkeypatch, scopes: List[str]) -> tuple[Any, Any, QuotaAndCacheService]:
+    """Real provider with fake OAuth credentials; googleapiclient.build returns the e2e fake client."""
+    import sys
+    from pathlib import Path
+
+    tests_dir = str(Path(__file__).resolve().parent)
+    if tests_dir not in sys.path:
+        sys.path.insert(0, tests_dir)
+    from _e2e_fake_youtube import FakeYouTubeClient
+    import googleapiclient.discovery
+    from src.provider import YouTubeDataAPIV3Provider
+
+    fake = FakeYouTubeClient("normal", str(tmp_path / "calls.jsonl"))
+    monkeypatch.setattr(googleapiclient.discovery, "build", lambda *_a, **_kw: fake)
+    credentials = _ScopedOAuthCredentials(scopes)
+    provider = YouTubeDataAPIV3Provider(api_key="placeholder", oauth_credentials=credentials)
+    quota = QuotaAndCacheService(daily_limit=10000, safety_reserve=0)
+    server_mod._pending_proposals.clear()
+    server_mod._library_snapshots.clear()
+    server_mod.configure_services(provider=provider, quota_service=quota)
+    return provider, credentials, quota
+
+
+def _fake_inserts(tmp_path) -> List[Dict[str, Any]]:
+    path = tmp_path / "calls.jsonl"
+    if not path.is_file():
+        return []
+    calls = [json.loads(line) for line in path.read_text(encoding="utf-8").splitlines() if line]
+    return [call for call in calls if call.get("method") == "insert"]
+
+
+@pytest.mark.parametrize("scopes", [[READ_ONLY_SCOPE], [YOUTUBE_SCOPE]])
+def test_read_tools_work_with_read_only_or_youtube_only_token(tmp_path, monkeypatch, scopes):
+    _oauth_provider(tmp_path, monkeypatch, scopes)
+    recommendations = json.loads(
+        asyncio.run(server_mod.handle_call_tool("get_recommendations", {"top_k": 2}))[0].text
+    )
+    analysis = json.loads(asyncio.run(server_mod.handle_call_tool("analyse_library", {}))[0].text)
+    assert recommendations["status"] == "completed"
+    assert len(recommendations["recommendations"]) == 2
+    assert analysis["status"] == "completed"
+    assert analysis["analysis"]["item_count"] == 4
+
+
+def test_pending_proposal_survives_write_reauthorization_and_is_then_confirmed(tmp_path, monkeypatch):
+    import src.provider as provider_module
+
+    provider, read_only, quota = _oauth_provider(tmp_path, monkeypatch, [READ_ONLY_SCOPE])
+    monkeypatch.setattr(provider_module, "load_saved_credentials", lambda: read_only)
+    request = {"topic": "Raft consensus lectures", "total_duration_minutes": 30, "max_video_length_minutes": 15}
+    proposal = json.loads(
+        asyncio.run(server_mod.handle_call_tool("create_constrained_playlist", dict(request)))[0].text
+    )
+    confirmation = {**request, "confirmed": True, "proposal_id": proposal["proposal_id"], "proposal": proposal["proposal"]}
+    used_before_confirm = quota.get_status()["used_quota"]
+
+    denied = json.loads(
+        asyncio.run(server_mod.handle_call_tool("create_constrained_playlist", confirmation))[0].text
+    )
+    assert denied["status"] == "authorization_required"
+    assert denied["code"] == "AUTH_REQUIRED"
+    assert "python -m src.oauth_auth --authorize --write" in denied["next_step"]
+    assert "confirm the same proposal again" in denied["next_step"]
+    assert _fake_inserts(tmp_path) == []  # no write before write authorization
+    assert quota.get_status()["used_quota"] == used_before_confirm  # no quota reserved
+    assert provider.oauth_credentials is read_only
+    pending = json.loads(
+        asyncio.run(server_mod.handle_read_resource("vidora://playlist/proposal"))[0].text
+    )
+    assert pending["status"] == "awaiting_confirmation"
+    assert pending["proposal_id"] == proposal["proposal_id"]
+
+    # The user runs `--authorize --write`; the running server picks up the new token.
+    monkeypatch.setattr(
+        provider_module, "load_saved_credentials", lambda: _ScopedOAuthCredentials([YOUTUBE_SCOPE])
+    )
+    created = json.loads(
+        asyncio.run(server_mod.handle_call_tool("create_constrained_playlist", confirmation))[0].text
+    )
+    assert created["status"] == "completed"
+    assert created["added_video_ids"] == [item["video_id"] for item in proposal["proposal"]["selected_videos"]]
+    write_calls = _fake_inserts(tmp_path)
+    assert write_calls[0]["resource"] == "playlists"
+    assert write_calls[0]["params"]["body"]["status"]["privacyStatus"] == "private"
+    assert len(write_calls) == 1 + len(created["added_video_ids"])
+
+
+def test_read_tools_keep_read_only_authorization_instruction(tmp_path, monkeypatch):
+    from src.provider import YouTubeDataAPIV3Provider
+
+    monkeypatch.setenv("GOOGLE_OAUTH_TOKEN_FILE", str(tmp_path / "missing-token.json"))
+    server_mod.configure_services(
+        provider=YouTubeDataAPIV3Provider(api_key="placeholder"),
+        quota_service=QuotaAndCacheService(daily_limit=1000, safety_reserve=0),
+    )
+    expected = "Run `python -m src.oauth_auth --authorize` locally, then retry."
+    for tool in ("get_recommendations", "analyse_library"):
+        payload = json.loads(asyncio.run(server_mod.handle_call_tool(tool, {}))[0].text)
+        assert payload["status"] == "authorization_required"
+        assert payload["next_step"] == expected
+        assert "--write" not in payload["next_step"]

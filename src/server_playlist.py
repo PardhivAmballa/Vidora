@@ -153,18 +153,23 @@ def handle_tool(name: str, arguments: Dict[str, Any], requester: object) -> list
                     if proposal_id in _pending_proposals:
                         _pending_proposals[proposal_id]["consuming"] = False
                 if exc.code == "AUTH_REQUIRED":
-                    return _authorization_error_result(exc)
+                    # The proposal is still pending, so it can be confirmed after --write.
+                    return _authorization_error_result(exc, write=True)
                 return _provider_error_result(exc)
 
             with _proposal_lock:
                 # Consume the proposal before the write so it cannot be replayed.
                 _pending_proposals.pop(proposal_id, None)
+            requests_before = _state._requests_sent()
             try:
                 result = _provider.create_playlist_and_add_videos(
                     title=topic.strip(),
                     selected_videos=selected_videos,
                 )
             except YouTubeProviderError as exc:
+                _state._refund_if_no_request_sent(
+                    "create_playlist_and_add_videos", estimated_write_cost, requests_before
+                )
                 if exc.code == "AUTH_REQUIRED":
                     return _authorization_error_result(exc)
                 if exc.code == "CHANNEL_REQUIRED":
@@ -224,23 +229,40 @@ def handle_tool(name: str, arguments: Dict[str, Any], requester: object) -> list
 
         if not confirmed:
             # Build a preview only; this branch never writes to the YouTube account.
+            requests_before = _state._requests_sent()
             try:
                 _quota_service.reserve_usage(
                     "propose_playlist",
                     SEARCH_COST_ESTIMATE,
                 )
-                candidates = _provider.search_candidate_videos(query=topic.strip(), max_results=10)
+                # search.list costs the same for 1-50 results, so request the maximum.
+                candidates = _provider.search_candidate_videos(query=topic.strip(), max_results=50)
             except QuotaExceededError as exc:
                 raise ValueError(f"Quota check failed: {exc}") from exc
             except YouTubeProviderError as exc:
+                _state._refund_if_no_request_sent(
+                    "propose_playlist", SEARCH_COST_ESTIMATE, requests_before
+                )
                 raise ValueError(f"Provider error ({exc.code}): {exc.message}") from exc
 
             selected: List[Dict[str, Any]] = []
             used_minutes = 0.0
             unmet_notes: List[str] = []
             seen_video_ids: set[str] = set()
+            topic_requests_shorts = "#shorts" in topic.lower() or "shorts" in topic.lower().split()
+            # Shortest video that can pass the filters: any length when Shorts are requested;
+            # otherwise 119.5 s, which rounds to the 120 s minimum used by the Shorts filter.
+            min_eligible_seconds = 0.0 if topic_requests_shorts else 119.5
 
-            for item in candidates:
+            for index, item in enumerate(candidates):
+                remaining_seconds = (total_duration - used_minutes) * 60
+                if remaining_seconds <= 0 or remaining_seconds < min_eligible_seconds:
+                    # No further eligible video can fit, so skip the remaining lookups.
+                    unmet_notes.append(
+                        f"Stopped reviewing {len(candidates) - index} remaining candidates "
+                        "because the duration budget is full."
+                    )
+                    break
                 candidate = dict(item)
                 video_id = candidate.get("video_id")
                 if not isinstance(video_id, str) or not video_id:
@@ -270,6 +292,7 @@ def handle_tool(name: str, arguments: Dict[str, Any], requester: object) -> list
                     )
                 )
                 if needs_hydration:
+                    requests_before = _state._requests_sent()
                     try:
                         _quota_service.reserve_usage(
                             "hydrate_playlist_candidate",
@@ -290,6 +313,11 @@ def handle_tool(name: str, arguments: Dict[str, Any], requester: object) -> list
                         )
                         continue
                     except YouTubeProviderError as exc:
+                        _state._refund_if_no_request_sent(
+                            "hydrate_playlist_candidate",
+                            YOUTUBE_API_METHOD_COSTS["videos.list"],
+                            requests_before,
+                        )
                         unmet_notes.append(
                             f"Excluded {video_id} because metadata could not be verified ({exc.code})."
                         )
@@ -302,7 +330,6 @@ def handle_tool(name: str, arguments: Dict[str, Any], requester: object) -> list
                     )
                     continue
                 dur_seconds = int(round(dur_mins * 60))
-                topic_requests_shorts = "#shorts" in topic.lower() or "shorts" in topic.lower().split()
                 if not topic_requests_shorts:
                     # Ignore Shorts and very short clips unless the topic requests them.
                     title_lower = str(candidate.get("title") or "").lower()

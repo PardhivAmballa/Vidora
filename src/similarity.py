@@ -36,6 +36,21 @@ def build_metadata_text(record: Dict[str, Any]) -> str:
     return " ".join(parts).strip()
 
 
+def _unscored(
+    candidates: List[Dict[str, Any]],
+    top_k: Optional[int],
+) -> List[Dict[str, Any]]:
+    """Return candidates in their original order with zero similarity."""
+    ranked_empty = []
+    for idx, item in enumerate(candidates):
+        enriched = dict(item)
+        enriched["similarity_score"] = 0.0
+        enriched["similarity_rationale"] = "Insufficient metadata text for TF-IDF comparison."
+        enriched["rank"] = idx + 1
+        ranked_empty.append(enriched)
+    return ranked_empty[:top_k] if top_k is not None else ranked_empty
+
+
 def rank_by_metadata_similarity(
     source_item: Dict[str, Any],
     candidates: List[Dict[str, Any]],
@@ -52,18 +67,15 @@ def rank_by_metadata_similarity(
     candidate_texts = [build_metadata_text(item) for item in candidates]
 
     if not source_text or not any(candidate_texts):
-        ranked_empty = []
-        for idx, item in enumerate(candidates):
-            enriched = dict(item)
-            enriched["similarity_score"] = 0.0
-            enriched["similarity_rationale"] = "Insufficient metadata text for TF-IDF comparison."
-            enriched["rank"] = idx + 1
-            ranked_empty.append(enriched)
-        return ranked_empty[:top_k] if top_k is not None else ranked_empty
+        return _unscored(candidates, top_k)
 
     corpus = [source_text] + candidate_texts
     vectorizer = TfidfVectorizer(lowercase=True, stop_words="english")
-    tfidf_matrix = vectorizer.fit_transform(corpus)
+    try:
+        tfidf_matrix = vectorizer.fit_transform(corpus)
+    except ValueError:
+        # No usable terms remain after stop-word removal (for example "Is it?" or emoji-only text).
+        return _unscored(candidates, top_k)
 
     source_vec = tfidf_matrix.getrow(0)
     scores = [

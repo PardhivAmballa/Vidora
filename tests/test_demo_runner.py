@@ -218,3 +218,48 @@ def test_demo_runner_uses_mit_lecture_seeds_and_offline_fixtures(monkeypatch: py
     selected_ids = [v["video_id"] for v in preview_check["output"]["proposal"]["selected_videos"]]
     assert selected_ids == ["cQP8WApzIQQ"]
     assert "short123456" not in selected_ids
+
+
+def test_demo_runner_requests_write_scope_only_for_confirm_playlist(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+):
+    """Opens write authorization only when the run will confirm a playlist."""
+    import src.demo_runner as demo
+    import src.oauth_auth as oauth_mod
+
+    read_scope = "https://www.googleapis.com/auth/youtube.readonly"
+    youtube_scope = "https://www.googleapis.com/auth/youtube"
+
+    class _Creds:
+        def __init__(self, scopes):
+            self.valid = True
+            self.expired = False
+            self.scopes = scopes
+
+    # Saved-grant detection: write access is required only for --confirm-playlist runs.
+    monkeypatch.setattr(oauth_mod, "load_saved_credentials", lambda *a, **kw: _Creds([read_scope]))
+    assert demo.needs_browser_authorization() is False
+    assert demo.needs_browser_authorization(write=True) is True
+    monkeypatch.setattr(oauth_mod, "load_saved_credentials", lambda *a, **kw: _Creds([youtube_scope]))
+    assert demo.needs_browser_authorization(write=True) is False
+
+    # run_authorization forwards the write flag to the OAuth flow.
+    flow_calls = []
+    monkeypatch.setattr(oauth_mod, "run_local_oauth_flow", lambda write=False: flow_calls.append(write))
+    demo.DemoRunner(tmp_path, demo.SecretRedactor()).run_authorization(write=True)
+    demo.DemoRunner(tmp_path, demo.SecretRedactor()).run_authorization()
+    assert flow_calls == [True, False]
+
+    # main() picks the scope from --confirm-playlist; reports go to tmp_path/logs, not the repo.
+    auth_calls = []
+    monkeypatch.setattr(demo, "ROOT", tmp_path)
+    monkeypatch.setattr(demo.DemoRunner, "run_authorization", lambda self, write=False: auth_calls.append(write))
+    monkeypatch.setattr(demo.DemoRunner, "run_oauth_checks", lambda self, confirm_playlist=False: None)
+    demo.main(["--authorize", "--confirm-playlist"])
+    demo.main(["--authorize", "--oauth-checks"])
+    # Without --authorize, a read-only saved grant triggers write authorization only for confirm runs.
+    monkeypatch.setattr(oauth_mod, "load_saved_credentials", lambda *a, **kw: _Creds([read_scope]))
+    demo.main(["--confirm-playlist"])
+    demo.main(["--oauth-checks"])
+    assert auth_calls == [True, False, True]
+    assert list((tmp_path / "logs").glob("evaluator_demo_*.json"))

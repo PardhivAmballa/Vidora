@@ -161,22 +161,31 @@ def _hydrate_video_results(
 def _requester_from_context(context: Any) -> object:
     """Return the MCP session identity used to isolate private in-memory data."""
     session = getattr(context, "session", None)
-    return session if session is not None else _LOCAL_REQUESTER
+    if session is None:
+        return _LOCAL_REQUESTER
+    # MCP SDK 2.x builds a new ServerSession per request; its connection is stable per client.
+    connection = getattr(session, "_connection", None)
+    return connection if connection is not None else session
 
 def _text_result(payload: Dict[str, Any]) -> list[types.TextContent]:
     """Encode a dictionary as the text content returned by MCP tools."""
     return [types.TextContent(type="text", text=json.dumps(payload, indent=2))]
 
-def _authorization_error_result(exc: YouTubeProviderError) -> list[types.TextContent]:
+def _authorization_error_result(
+    exc: YouTubeProviderError, write: bool = False
+) -> list[types.TextContent]:
     """Return an actionable response when a user must re-authorize OAuth."""
+    next_step = (
+        "Run `python -m src.oauth_auth --authorize --write` locally, then confirm the same proposal again."
+        if write
+        else "Run `python -m src.oauth_auth --authorize` locally, then retry."
+    )
     return _text_result(
         {
             "status": "authorization_required",
             "code": "AUTH_REQUIRED",
             "message": exc.message,
-            "next_step": (
-                "Run `python -m src.oauth_auth --authorize` locally, then retry."
-            ),
+            "next_step": next_step,
         }
     )
 
@@ -189,6 +198,35 @@ def _provider_error_result(exc: YouTubeProviderError) -> list[types.TextContent]
             "message": exc.message,
         }
     )
+
+def _requests_sent() -> Optional[int]:
+    """Read the provider's YouTube request counter, if it has one."""
+    count = getattr(_provider, "requests_sent", None)
+    return count if isinstance(count, int) and not isinstance(count, bool) else None
+
+def _refund_if_no_request_sent(operation: str, cost: int, before: Optional[int]) -> None:
+    """Release a reservation when no YouTube request was made since `before`."""
+    assert _quota_service is not None
+    if before is not None and _requests_sent() == before:
+        _quota_service.release_usage(operation, cost)
+
+def _units_sent() -> Optional[int]:
+    """Read the provider's YouTube quota-unit counter, if it has one."""
+    count = getattr(_provider, "units_sent", None)
+    return count if isinstance(count, int) and not isinstance(count, bool) else None
+
+def _charge_library_overrun(operation: str, read_estimate: int, units_before: Optional[int]) -> None:
+    """Charge library-read units that exceeded the up-front estimate (never refunds)."""
+    assert _quota_service is not None
+    units_now = _units_sent()
+    if units_before is None or units_now is None:
+        return
+    overrun = (units_now - units_before) - read_estimate
+    # An overrun implies requests were sent, so a Step 2 refund cannot have happened.
+    if overrun > 0:
+        _quota_service.record_usage(
+            f"{operation}:library_overrun", estimated_cost=0, actual_cost=overrun
+        )
 
 def _check_user_authorization(write: bool = False) -> None:
     """Require the configured provider to have the requested OAuth access."""

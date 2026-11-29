@@ -9,13 +9,22 @@ from typing import Any, List, Optional, Union
 
 READ_SCOPE = "https://www.googleapis.com/auth/youtube.readonly"
 PLAYLIST_WRITE_SCOPE = "https://www.googleapis.com/auth/youtube"
-OAUTH_SCOPES = (READ_SCOPE, PLAYLIST_WRITE_SCOPE)
+# Minimum scopes: read-only by default; the youtube scope (which also allows reading)
+# is requested only with --write, when the user intends to create a playlist.
+READ_ONLY_SCOPES = (READ_SCOPE,)
+PLAYLIST_WRITE_SCOPES = (PLAYLIST_WRITE_SCOPE,)
+OAUTH_SCOPES = READ_ONLY_SCOPES
 
 CLIENT_SECRETS_ENV = "GOOGLE_OAUTH_CLIENT_SECRETS_FILE"
 TOKEN_FILE_ENV = "GOOGLE_OAUTH_TOKEN_FILE"
 REAUTH_REQUIRED_MESSAGE = (
     "OAuth authorization is missing, expired, or revoked. "
     "Please re-authorize by running `python -m src.oauth_auth --authorize`."
+)
+WRITE_ACCESS_REQUIRED_MESSAGE = (
+    "Playlist creation needs YouTube write access, which the saved authorization does not "
+    "include. Run `python -m src.oauth_auth --authorize --write`, then confirm the same "
+    "proposal again."
 )
 
 PathInput = Optional[Union[str, os.PathLike[str]]]
@@ -147,14 +156,19 @@ def load_saved_credentials(token_path: PathInput = None) -> Any:
 def run_local_oauth_flow(
     client_secrets_path: PathInput = None,
     token_output_path: PathInput = None,
+    write: bool = False,
 ) -> Any:
-    """Run the installed-app browser flow and save credentials outside source code."""
+    """Run the installed-app browser flow and save credentials outside source code.
+
+    Requests read-only access unless ``write`` is set for playlist creation.
+    """
     resolved_client_path = _resolve_client_secrets_path(client_secrets_path)
     resolved_token_path = _resolve_token_path(token_output_path)
+    scopes = PLAYLIST_WRITE_SCOPES if write else READ_ONLY_SCOPES
     try:
         flow = _installed_app_flow_class().from_client_secrets_file(
             str(resolved_client_path),
-            scopes=list(OAUTH_SCOPES),
+            scopes=list(scopes),
         )
         credentials = flow.run_local_server(port=0)
     except Exception:
@@ -171,17 +185,25 @@ def main(argv: Optional[List[str]] = None) -> int:
     parser.add_argument(
         "--authorize",
         action="store_true",
-        help="Open a local browser flow and save OAuth credentials.",
+        help="Open a local browser flow and save read-only OAuth credentials.",
+    )
+    parser.add_argument(
+        "--write",
+        action="store_true",
+        help="With --authorize: grant YouTube write access, needed only to create playlists.",
     )
     args = parser.parse_args(argv)
+    if args.write and not args.authorize:
+        parser.error("--write must be used together with --authorize.")
     if not args.authorize:
         parser.error("Use --authorize to start the local browser authorization flow.")
     try:
-        run_local_oauth_flow()
+        run_local_oauth_flow(write=args.write)
     except (OAuthConfigurationError, OAuthReauthRequiredError) as exc:
         print(str(exc), file=sys.stderr)
         return 1
-    print("Google OAuth authorization was saved to the configured local token file.")
+    access = "read and playlist-write" if args.write else "read-only"
+    print(f"Google OAuth {access} authorization was saved to the configured local token file.")
     return 0
 
 

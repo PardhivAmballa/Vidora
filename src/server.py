@@ -176,6 +176,13 @@ async def handle_list_tools(*_args: Any, **_kwargs: Any) -> list[types.Tool]:
                     "compare_to_previous": {"type": "boolean", "default": False},
                     "compare_periods": {"type": "boolean"},
                     "compare_snapshots": {"type": "boolean"},
+                    "period_days": {
+                        "type": "integer",
+                        "minimum": 1,
+                        "maximum": 365,
+                        "default": 30,
+                        "description": "Length in days of each period compared by playlist-added and subscription dates",
+                    },
                 },
             },
         ),

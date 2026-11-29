@@ -1,5 +1,8 @@
+import json as _json
 from typing import Any, Dict, List
 
+from googleapiclient.errors import HttpError
+import httplib2
 import pytest
 
 from src.provider import YouTubeDataAPIV3Provider, YouTubeProviderError
@@ -503,3 +506,186 @@ def test_unverifiable_uncertain_insert_is_not_retried_and_reports_uncertain():
     assert result["status"] == "uncertain"
     assert client.items.insert_calls == 1
     assert client.items.list_calls == 1
+
+
+def test_units_sent_uses_method_costs_and_counts_retries():
+    class _ServerError(Exception):
+        def __init__(self):
+            super().__init__("backend error")
+            self.resp = type("Response", (), {"status": 503})()
+
+    class _FlakyRequest:
+        def __init__(self):
+            self.calls = 0
+
+        def execute(self) -> Any:
+            self.calls += 1
+            if self.calls == 1:
+                raise _ServerError()
+            return {"items": []}
+
+    provider = YouTubeDataAPIV3Provider(client=object(), read_retries=1)
+    provider._execute_request(_Request({"items": []}), "search.list", read_only=True)
+    provider._execute_request(_Request({"items": []}), "videos.list", read_only=True)
+    assert provider.requests_sent == 2
+    assert provider.units_sent == 101
+
+    flaky = _FlakyRequest()
+    provider._execute_request(flaky, "videos.list", read_only=True)
+    assert flaky.calls == 2
+    assert provider.requests_sent == 4
+    assert provider.units_sent == 103
+
+
+def test_playlist_and_subscription_activity_dates_are_kept_separately_from_upload_dates():
+    class _DatedClient:
+        def playlists(self) -> Any:
+            return _PageResource({"": {"items": [{"id": "playlist1", "snippet": {"title": "Systems"}}]}})
+
+        def playlistItems(self) -> Any:
+            return _PageResource({"": {"items": [{
+                "id": "playlistItem1",
+                "snippet": {
+                    "position": 0,
+                    "publishedAt": "2026-11-01T10:00:00Z",  # when it was added to the playlist
+                    "resourceId": {"videoId": "abcdefghijk"},
+                },
+            }]}})
+
+        def videos(self) -> Any:
+            class _Videos:
+                def list(self, **params: Any) -> _Request:
+                    return _Request({"items": [{
+                        "id": params["id"],
+                        "snippet": {"title": "Raft", "publishedAt": "2019-05-01T00:00:00Z"},
+                        "contentDetails": {"duration": "PT8M"},
+                    }]})
+
+            return _Videos()
+
+    provider = YouTubeDataAPIV3Provider(client=_DatedClient())
+    video = provider.get_user_playlists()[0]["videos"][0]
+    assert video["added_to_playlist_at"] == "2026-11-01T10:00:00Z"
+    assert video["published_at"] == "2019-05-01T00:00:00Z"
+
+    subscription = YouTubeDataAPIV3Provider._normalize_subscription({
+        "id": "sub1",
+        "snippet": {
+            "title": "Systems Lab",
+            "publishedAt": "2026-10-05T08:00:00Z",
+            "resourceId": {"channelId": "UC1234567890123456789012"},
+        },
+    })
+    assert subscription["subscribed_at"] == "2026-10-05T08:00:00Z"
+    assert subscription["published_at"] == "2026-10-05T08:00:00Z"
+
+
+# --- NFR-SEC-1: provider error messages must not leak request URLs or credentials -----
+
+# Built at runtime so no credential-shaped literal exists in source (keeps the CI secret scan clean).
+_FAKE_API_KEY = "AIza" + "Q" * 35
+_FAKE_ACCESS_TOKEN = "ya29" + "." + "FakeAccessToken_for-tests.123"
+_REQUEST_URI = (
+    "https://youtube.googleapis.com/youtube/v3/videos"
+    f"?part=snippet%2CcontentDetails&id=abcdefghijk&key={_FAKE_API_KEY}&alt=json"
+)
+
+
+def _http_error(status: int, content: bytes, reason: str = "") -> HttpError:
+    info: Dict[str, Any] = {"status": status}
+    if reason:
+        info["reason"] = reason
+    return HttpError(httplib2.Response(info), content, uri=_REQUEST_URI)
+
+
+def _assert_no_leak(text: str) -> None:
+    assert _FAKE_API_KEY not in text
+    assert "key=" + _FAKE_API_KEY[:4] not in text
+    assert "https://" not in text and "http://" not in text
+
+
+def test_non_json_http_error_does_not_leak_key_or_url():
+    error = _http_error(502, b"<html><body>Bad Gateway</body></html>", reason="Bad Gateway")
+    assert _FAKE_API_KEY in str(error)  # Google's own text contains the key-bearing URL
+    mapped = YouTubeDataAPIV3Provider._mapped_api_error(error, "videos.list")
+    assert mapped.code == "YOUTUBE_API_ERROR"
+    assert mapped.recoverable is True
+    assert "502" in mapped.message and "Bad Gateway" in mapped.message
+    assert "videos.list" in mapped.message
+    _assert_no_leak(mapped.message)
+
+
+def test_json_http_errors_keep_codes_and_messages_without_leaking():
+    quota = _http_error(403, _json.dumps({"error": {
+        "code": 403, "message": "The request cannot be completed because you have exceeded your quota.",
+        "errors": [{"reason": "quotaExceeded"}]}}).encode())
+    not_found = _http_error(404, _json.dumps({"error": {
+        "code": 404, "message": "Video not found.", "errors": [{"reason": "notFound"}]}}).encode())
+    no_message = _http_error(500, _json.dumps({"error": {"code": 500}}).encode())
+
+    mapped_quota = YouTubeDataAPIV3Provider._mapped_api_error(quota, "search.list")
+    mapped_not_found = YouTubeDataAPIV3Provider._mapped_api_error(not_found, "videos.list")
+    mapped_no_message = YouTubeDataAPIV3Provider._mapped_api_error(no_message, "videos.list")
+
+    assert mapped_quota.code == "QUOTA_EXCEEDED"
+    assert mapped_not_found.code == "NOT_FOUND"
+    assert "Video not found." in mapped_not_found.message
+    assert mapped_no_message.code == "YOUTUBE_API_ERROR"
+    status, reasons, _ = YouTubeDataAPIV3Provider._error_details(quota)
+    assert (status, reasons) == (403, {"quotaexceeded"})
+    for mapped in (mapped_quota, mapped_not_found, mapped_no_message):
+        _assert_no_leak(mapped.message)
+
+
+def test_generic_exception_with_key_url_and_bare_key_is_sanitized():
+    error = RuntimeError(
+        f"connection reset while requesting {_REQUEST_URI}; retry key={_FAKE_API_KEY[::-1]} "
+        f"configured key {_FAKE_API_KEY}"
+    )
+    mapped = YouTubeDataAPIV3Provider._mapped_api_error(error, "videos.list")
+    assert mapped.code == "YOUTUBE_API_ERROR"
+    _assert_no_leak(mapped.message)
+    assert _FAKE_API_KEY[::-1] not in mapped.message
+    assert "[request URL removed]" in mapped.message
+    assert "key=[REDACTED]" in mapped.message
+
+
+def test_tool_error_output_contains_no_secret_or_request_url():
+    import asyncio
+
+    import src.server as server_mod
+    from src.quota import QuotaAndCacheService
+
+    class _FailingClient:
+        def videos(self) -> "_FailingClient":
+            return self
+
+        def list(self, **_params: Any) -> _Request:
+            return _Request(error=_http_error(502, b"<html>Bad Gateway</html>", reason="Bad Gateway"))
+
+    provider = YouTubeDataAPIV3Provider(client=_FailingClient(), read_retries=0)
+    server_mod.configure_services(
+        provider=provider, quota_service=QuotaAndCacheService(daily_limit=10000, safety_reserve=0)
+    )
+    with pytest.raises(ValueError) as raised:
+        asyncio.run(server_mod.handle_call_tool("get_similar_videos", {"video_id": "abcdefghijk"}))
+    message = str(raised.value)
+    assert message.startswith("Provider error (YOUTUBE_API_ERROR)")
+    _assert_no_leak(message)
+
+
+def test_error_type_detection_still_works_after_sanitizing():
+    quota_text = _http_error(403, b"Daily Limit Exceeded: quota exhausted for this project")
+    signup_text = _http_error(403, b"youtubeSignupRequired: create a channel first")
+    mapped_quota = YouTubeDataAPIV3Provider._mapped_api_error(quota_text, "search.list")
+    mapped_signup = YouTubeDataAPIV3Provider._mapped_api_error(signup_text, "playlists.insert")
+    assert mapped_quota.code == "QUOTA_EXCEEDED"
+    assert mapped_signup.code == "CHANNEL_REQUIRED"
+
+
+def test_fake_oauth_access_token_is_redacted():
+    error = RuntimeError(f"token refresh failed: Bearer {_FAKE_ACCESS_TOKEN} was rejected")
+    mapped = YouTubeDataAPIV3Provider._mapped_api_error(error, "playlists.insert", authenticated=True)
+    assert _FAKE_ACCESS_TOKEN not in mapped.message
+    assert "ya29" + "." not in mapped.message
+    assert "[REDACTED]" in mapped.message
