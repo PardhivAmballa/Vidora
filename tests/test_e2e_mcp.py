@@ -44,20 +44,21 @@ PLAYLIST_REQUEST = {
 
 # --- helpers ------------------------------------------------------------------------
 
+
 def _server_env(tmp_path: Path, scenario: str, daily_limit: Optional[int]) -> Dict[str, str]:
     """Copy the environment without credentials, then add test-only settings."""
     env = {
-        name: value
-        for name, value in os.environ.items()
-        if not name.startswith(SENSITIVE_PREFIXES)
+        name: value for name, value in os.environ.items() if not name.startswith(SENSITIVE_PREFIXES)
     }
-    env.update({
-        "PYTHONDONTWRITEBYTECODE": "1",
-        "PYTHONIOENCODING": "utf-8",
-        "GOOGLE_OAUTH_TOKEN_FILE": str(tmp_path / "missing-oauth-token.json"),
-        "VIDORA_E2E_SCENARIO": scenario,
-        "VIDORA_E2E_CALL_LOG": str(tmp_path / "youtube-calls.jsonl"),
-    })
+    env.update(
+        {
+            "PYTHONDONTWRITEBYTECODE": "1",
+            "PYTHONIOENCODING": "utf-8",
+            "GOOGLE_OAUTH_TOKEN_FILE": str(tmp_path / "missing-oauth-token.json"),
+            "VIDORA_E2E_SCENARIO": scenario,
+            "VIDORA_E2E_CALL_LOG": str(tmp_path / "youtube-calls.jsonl"),
+        }
+    )
     if daily_limit is not None:
         env["VIDORA_E2E_DAILY_LIMIT"] = str(daily_limit)
     return env
@@ -98,7 +99,9 @@ def youtube_calls(tmp_path: Path) -> List[Dict[str, Any]]:
 
 def assert_isolated(tmp_path: Path) -> None:
     """Check the server process ran with network blocked and no credentials or SQLite."""
-    first = json.loads((tmp_path / "youtube-calls.jsonl").read_text(encoding="utf-8").splitlines()[0])
+    first = json.loads(
+        (tmp_path / "youtube-calls.jsonl").read_text(encoding="utf-8").splitlines()[0]
+    )
     assert first["event"] == "server_started"
     assert first["network_blocked"] is True
     assert first["sensitive_env_present"] == []
@@ -123,6 +126,7 @@ async def read_json(session: ClientSession, uri: str) -> Dict[str, Any]:
 
 # --- E2E-1: protocol surface and FR-1 -------------------------------------------------
 
+
 def test_e2e_protocol_and_similar_videos(tmp_path):
     async def body(session: ClientSession) -> Dict[str, Any]:
         out: Dict[str, Any] = {}
@@ -131,7 +135,9 @@ def test_e2e_protocol_and_similar_videos(tmp_path):
         out["analyse_schema"] = next(
             tool for tool in tools if tool.name == "analyse_library"
         ).input_schema["properties"]
-        out["resources"] = sorted(str(item.uri) for item in (await session.list_resources()).resources)
+        out["resources"] = sorted(
+            str(item.uri) for item in (await session.list_resources()).resources
+        )
         out["quota_before"] = await read_json(session, "vidora://quota/status")
 
         out["similar"] = await call_json(
@@ -196,19 +202,24 @@ def test_e2e_protocol_and_similar_videos(tmp_path):
 
 # --- E2E-2: FR-2 ----------------------------------------------------------------------
 
+
 def test_e2e_similar_channels(tmp_path):
     async def body(session: ClientSession) -> Dict[str, Any]:
         out: Dict[str, Any] = {}
         out["similar"] = await call_json(
             session, "get_similar_channels", {"channel_id": "@SystemsLab", "top_k": 5}
         )
-        out["quota_after_similar"] = (await read_json(session, "vidora://quota/status"))["used_quota"]
+        out["quota_after_similar"] = (await read_json(session, "vidora://quota/status"))[
+            "used_quota"
+        ]
         calls_before = len(youtube_calls(tmp_path))
         out["invalid"] = await call_json(
             session, "get_similar_channels", {"channel_id": "https://evil.example/x"}
         )
         out["calls_added_by_invalid"] = len(youtube_calls(tmp_path)) - calls_before
-        out["quota_after_invalid"] = (await read_json(session, "vidora://quota/status"))["used_quota"]
+        out["quota_after_invalid"] = (await read_json(session, "vidora://quota/status"))[
+            "used_quota"
+        ]
         out["unknown"] = await call_json(
             session, "get_similar_channels", {"channel_id": "@NoSuchChannel"}
         )
@@ -227,7 +238,8 @@ def test_e2e_similar_channels(tmp_path):
         assert item["url"] == f"https://www.youtube.com/channel/{item['channel_id']}"
         assert item["reason"].startswith("Cosine similarity over channel title and description")
     handle_lookups = [
-        call for call in youtube_calls(tmp_path)
+        call
+        for call in youtube_calls(tmp_path)
         if call["resource"] == "channels" and call["params"].get("forHandle") == "@SystemsLab"
     ]
     assert len(handle_lookups) == 1
@@ -239,6 +251,7 @@ def test_e2e_similar_channels(tmp_path):
 
 
 # --- E2E-3 / E2E-4: FR-3 ----------------------------------------------------------------
+
 
 def test_e2e_recommendations(tmp_path):
     async def body(session: ClientSession) -> Dict[str, Any]:
@@ -256,12 +269,18 @@ def test_e2e_recommendations(tmp_path):
     recommended = [item["video_id"] for item in result["recommendations"]]
     assert len(recommended) == 2
     assert not ALREADY_IN_LIBRARY.intersection(recommended)
-    assert result["recommendations"][0]["reason"].startswith("Recommended because metadata matches your")
+    assert result["recommendations"][0]["reason"].startswith(
+        "Recommended because metadata matches your"
+    )
     assert result["watch_history_used"] is False
 
     calls = youtube_calls(tmp_path)
-    liked_pages = [c for c in calls if c["resource"] == "videos" and c["params"].get("myRating") == "like"]
-    playlist_item_pages = [c for c in calls if c["resource"] == "playlistItems" and c["method"] == "list"]
+    liked_pages = [
+        c for c in calls if c["resource"] == "videos" and c["params"].get("myRating") == "like"
+    ]
+    playlist_item_pages = [
+        c for c in calls if c["resource"] == "playlistItems" and c["method"] == "list"
+    ]
     assert [c["params"].get("pageToken") for c in liked_pages] == [None, "1"]
     assert [c["params"].get("pageToken") for c in playlist_item_pages] == [None, "1"]
 
@@ -278,10 +297,13 @@ def test_e2e_recommendations_partial_collection(tmp_path):
     assert result["collection_availability"]["subscriptions"] == "unavailable"
     assert result["collection_availability"]["liked_videos"] == "available"
     assert result["recommendations"]
-    assert not ALREADY_IN_LIBRARY.intersection(item["video_id"] for item in result["recommendations"])
+    assert not ALREADY_IN_LIBRARY.intersection(
+        item["video_id"] for item in result["recommendations"]
+    )
 
 
 # --- E2E-5: FR-4 ------------------------------------------------------------------------
+
 
 def test_e2e_engagement_analysis(tmp_path):
     async def body(session: ClientSession) -> Dict[str, Any]:
@@ -292,7 +314,9 @@ def test_e2e_engagement_analysis(tmp_path):
         with pytest.raises(MCPError) as invalid:
             await session.call_tool("analyse_library", {"period_days": 0})
         out["invalid_error"] = str(invalid.value)
-        out["partial"] = await call_json(session, "analyse_library", {"include_subscriptions": False})
+        out["partial"] = await call_json(
+            session, "analyse_library", {"include_subscriptions": False}
+        )
         return out
 
     out = run_session(tmp_path, body)
@@ -303,7 +327,10 @@ def test_e2e_engagement_analysis(tmp_path):
     assert analysis["top_channels"][0]["channel_id"] == SYSTEMS_LAB
     assert analysis["top_channels"][0]["count"] == 4
     assert analysis["top_channels"][0]["subscription_count"] == 1
-    assert {entry["channel_id"] for entry in analysis["top_channels"]} == {SYSTEMS_LAB, LECTURE_HALL}
+    assert {entry["channel_id"] for entry in analysis["top_channels"]} == {
+        SYSTEMS_LAB,
+        LECTURE_HALL,
+    }
     assert analysis["top_categories"] == [
         {"category_id": "27", "count": 3},
         {"category_id": "28", "count": 1},
@@ -323,7 +350,11 @@ def test_e2e_engagement_analysis(tmp_path):
     assert out["snapshot"]["analysis"]["period_comparison"]["status"] == "completed"
 
     weekly = out["weekly"]["analysis"]["date_period_comparison"]["playlist_additions"]
-    assert (weekly["current_count"], weekly["previous_count"], weekly["outside_periods_count"]) == (1, 0, 1)
+    assert (weekly["current_count"], weekly["previous_count"], weekly["outside_periods_count"]) == (
+        1,
+        0,
+        1,
+    )
 
     assert "period_days must be an integer between 1 and 365" in out["invalid_error"]
 
@@ -334,6 +365,7 @@ def test_e2e_engagement_analysis(tmp_path):
 
 
 # --- E2E-6: FR-5 confirmation gate and creation ----------------------------------------
+
 
 def test_e2e_playlist_confirmation_and_creation(tmp_path):
     async def body(session: ClientSession) -> Dict[str, Any]:
@@ -419,8 +451,12 @@ def test_e2e_playlist_confirmation_and_creation(tmp_path):
     assert playlist_insert["params"]["body"]["status"]["privacyStatus"] == "private"
     item_inserts = write_calls[1:]
     assert all(call["resource"] == "playlistItems" for call in item_inserts)
-    assert [call["params"]["body"]["snippet"]["playlistId"] for call in item_inserts] == [CREATED_PLAYLIST_ID] * 3
-    assert [call["params"]["body"]["snippet"]["resourceId"]["videoId"] for call in item_inserts] == selected_ids
+    assert [call["params"]["body"]["snippet"]["playlistId"] for call in item_inserts] == [
+        CREATED_PLAYLIST_ID
+    ] * 3
+    assert [
+        call["params"]["body"]["snippet"]["resourceId"]["videoId"] for call in item_inserts
+    ] == selected_ids
 
     assert "missing or unrecognized proposal_id" in out["replay_error"]
     assert out["inserts_after_replay"] == out["inserts_after_create"] == 4
@@ -428,6 +464,7 @@ def test_e2e_playlist_confirmation_and_creation(tmp_path):
 
 
 # --- E2E-7: FR-5 channel required -------------------------------------------------------
+
 
 def test_e2e_playlist_channel_required(tmp_path):
     async def body(session: ClientSession) -> Dict[str, Any]:
@@ -456,6 +493,7 @@ def test_e2e_playlist_channel_required(tmp_path):
 
 # --- E2E-8: TQ-6 through MCP ------------------------------------------------------------
 
+
 def test_e2e_quota_rejected_before_any_api_call(tmp_path):
     async def body(session: ClientSession) -> Dict[str, Any]:
         out: Dict[str, Any] = {}
@@ -476,6 +514,7 @@ def test_e2e_quota_rejected_before_any_api_call(tmp_path):
 
 # --- E2E-6b: FR-5 ID-only confirmation over stdio --------------------------------------
 
+
 def test_e2e_playlist_id_only_confirmation(tmp_path):
     async def body(session: ClientSession) -> Dict[str, Any]:
         out: Dict[str, Any] = {}
@@ -484,7 +523,9 @@ def test_e2e_playlist_id_only_confirmation(tmp_path):
         confirmation = {"proposal_id": proposal["proposal_id"], "confirmed": True}
 
         with pytest.raises(MCPError) as unconfirmed:
-            await session.call_tool("create_constrained_playlist", {"proposal_id": proposal["proposal_id"]})
+            await session.call_tool(
+                "create_constrained_playlist", {"proposal_id": proposal["proposal_id"]}
+            )
         out["unconfirmed_error"] = str(unconfirmed.value)
         out["inserts_after_unconfirmed"] = len(inserts(tmp_path))
 
@@ -518,7 +559,9 @@ def test_e2e_playlist_id_only_confirmation(tmp_path):
     assert write_calls[0]["resource"] == "playlists"
     assert write_calls[0]["params"]["body"]["snippet"]["title"] == PLAYLIST_REQUEST["topic"]
     assert write_calls[0]["params"]["body"]["status"]["privacyStatus"] == "private"
-    assert [call["params"]["body"]["snippet"]["resourceId"]["videoId"] for call in write_calls[1:]] == selected_ids
+    assert [
+        call["params"]["body"]["snippet"]["resourceId"]["videoId"] for call in write_calls[1:]
+    ] == selected_ids
 
     assert "missing or unrecognized proposal_id" in out["replay_error"]
     assert out["inserts_after_replay"] == out["inserts_after_create"] == 1 + len(selected_ids)

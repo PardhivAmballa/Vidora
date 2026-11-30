@@ -29,6 +29,7 @@ def _now() -> float:
 
 
 def _first_sunday_on_or_after(day: date) -> date:
+    """Return `day` if it is a Sunday, otherwise the next Sunday (used for US DST dates)."""
     return day + timedelta(days=(6 - day.weekday()) % 7)
 
 
@@ -89,6 +90,7 @@ class QuotaAndCacheService:
             self._init_sqlite(resolved_db_path)
 
     def _init_sqlite(self, db_path: str) -> None:
+        """Open the SQLite file (creating folders) and create the quota ledger and metadata cache tables."""
         parent_dir = os.path.dirname(db_path)
         if parent_dir:
             os.makedirs(parent_dir, exist_ok=True)
@@ -132,17 +134,20 @@ class QuotaAndCacheService:
             self._used_quota = 0
 
     def remaining_quota(self) -> int:
+        """Units left today, ignoring the safety reserve; rolls over first if a new quota day began."""
         with self._lock:
             self._roll_over_if_new_day_locked()
             return max(0, self.daily_limit - self._used_quota)
 
     def available_for_workflow(self) -> int:
+        """Units a workflow may still spend today, after subtracting the safety reserve."""
         with self._lock:
             self._roll_over_if_new_day_locked()
             usable = self.daily_limit - self._used_quota - self.safety_reserve
             return max(0, usable)
 
     def preflight_check(self, estimated_cost: int) -> bool:
+        """Return True if the estimated cost fits the budget, else raise QuotaExceededError (reserves nothing)."""
         cost = max(0, int(estimated_cost))
         with self._lock:
             self._roll_over_if_new_day_locked()
@@ -175,6 +180,7 @@ class QuotaAndCacheService:
         estimated_cost: int,
         actual_cost: Optional[int] = None,
     ) -> int:
+        """Add usage to today's total and the ledger; the actual cost defaults to the estimate."""
         est = max(0, int(estimated_cost))
         act = est if actual_cost is None else max(0, int(actual_cost))
         with self._lock:
@@ -190,9 +196,7 @@ class QuotaAndCacheService:
             released = min(requested, self._used_quota)
             if released == 0:
                 return self._used_quota
-            return self._record_usage_locked(
-                f"{operation}:refund", -released, -released, _now()
-            )
+            return self._record_usage_locked(f"{operation}:refund", -released, -released, _now())
 
     def _record_usage_locked(
         self,
@@ -201,6 +205,7 @@ class QuotaAndCacheService:
         actual_cost: int,
         recorded_at: float,
     ) -> int:
+        """Apply usage and write a ledger row. The caller must already hold the lock."""
         self._used_quota += actual_cost
         if self._conn is not None:
             with self._conn:
@@ -214,6 +219,7 @@ class QuotaAndCacheService:
         return self._used_quota
 
     def get_cached_entry(self, cache_key: str) -> Optional[str]:
+        """Return the cached JSON text for a key, or None if it is missing, expired, or caching is off."""
         if self._conn is None:
             return None
         now_ts = time.time()
@@ -239,6 +245,7 @@ class QuotaAndCacheService:
             return str(payload_json)
 
     def set_cached_entry(self, cache_key: str, payload_json: str, ttl_seconds: int = 3600) -> None:
+        """Store or replace a cache entry with its fetch time and time-to-live (no-op without SQLite)."""
         if self._conn is None:
             return
         now_ts = time.time()
@@ -257,6 +264,7 @@ class QuotaAndCacheService:
                 )
 
     def get_status(self) -> Dict[str, Any]:
+        """Return a snapshot of today's limit, usage, reserve and whether SQLite persistence is on."""
         with self._lock:
             self._roll_over_if_new_day_locked()
             return {
@@ -266,12 +274,13 @@ class QuotaAndCacheService:
                 "safety_reserve": self.safety_reserve,
                 "sqlite_enabled": self._conn is not None,
                 # Midnight Pacific falls on the same calendar date in UTC.
-                "quota_day": datetime.fromtimestamp(
-                    self._day_start, tz=timezone.utc
-                ).date().isoformat(),
+                "quota_day": datetime.fromtimestamp(self._day_start, tz=timezone.utc)
+                .date()
+                .isoformat(),
             }
 
     def close(self) -> None:
+        """Close the SQLite connection, if any; safe to call more than once."""
         with self._lock:
             if self._conn is not None:
                 self._conn.close()

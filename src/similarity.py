@@ -15,6 +15,7 @@ def build_metadata_text(record: Dict[str, Any]) -> str:
     """
     parts: List[str] = []
 
+    # Only text fields are used, so rankings reflect content rather than popularity.
     title = record.get("title")
     if isinstance(title, str) and title.strip():
         parts.append(title.strip())
@@ -27,6 +28,7 @@ def build_metadata_text(record: Dict[str, Any]) -> str:
     if isinstance(channel_title, str) and channel_title.strip():
         parts.append(channel_title.strip())
 
+    # Tags are joined into one phrase so they add terms without changing the field order.
     tags = record.get("tags")
     if isinstance(tags, list):
         clean_tags = [str(t).strip() for t in tags if isinstance(t, str) and t.strip()]
@@ -63,9 +65,11 @@ def rank_by_metadata_similarity(
     if not candidates:
         return []
 
+    # Source goes first (row 0) so every candidate is scored against the same fitted vocabulary.
     source_text = build_metadata_text(source_item)
     candidate_texts = [build_metadata_text(item) for item in candidates]
 
+    # With no usable text there is nothing to compare, so keep the original order.
     if not source_text or not any(candidate_texts):
         return _unscored(candidates, top_k)
 
@@ -77,6 +81,7 @@ def rank_by_metadata_similarity(
         # No usable terms remain after stop-word removal (for example "Is it?" or emoji-only text).
         return _unscored(candidates, top_k)
 
+    # Cosine similarity of the source row against each candidate row (rows 1..n).
     source_vec = tfidf_matrix.getrow(0)
     scores = [
         cosine_similarity(source_vec, tfidf_matrix.getrow(row_idx)).item()
@@ -91,6 +96,7 @@ def rank_by_metadata_similarity(
         enriched["similarity_rationale"] = "Cosine similarity over TF-IDF metadata features."
         scored_items.append(enriched)
 
+    # Highest similarity first; ties keep input order because the sort is stable.
     scored_items.sort(key=lambda entry: entry["similarity_score"], reverse=True)
 
     for rank_idx, entry in enumerate(scored_items, start=1):

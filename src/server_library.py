@@ -15,6 +15,7 @@ from src.analytics import analyze_user_engagement, build_user_interest_profile
 
 def handle_tool(name: str, arguments: Dict[str, Any], requester: object) -> list[types.TextContent]:
     """Run a recommendation, library analysis, or privacy cleanup request."""
+    # Read shared services at call time so tests and configure_services() can swap them.
     _provider = _state._provider
     _quota_service = _state._quota_service
     assert _provider is not None
@@ -42,6 +43,7 @@ def handle_tool(name: str, arguments: Dict[str, Any], requester: object) -> list
                 return _authorization_error_result(exc)
             raise ValueError(f"Provider error ({exc.code}): {exc.message}") from exc
 
+        # Reserve quota for three library reads, one search, and hydrating the top results.
         estimate = (
             3 * LIBRARY_READ_ESTIMATE
             + SEARCH_COST_ESTIMATE
@@ -86,9 +88,7 @@ def handle_tool(name: str, arguments: Dict[str, Any], requester: object) -> list
                 "get_recommendations", 3 * LIBRARY_READ_ESTIMATE, units_before_reads
             )
 
-        playlist_videos = (
-            _playlist_video_items(playlists) if playlists is not None else None
-        )
+        playlist_videos = _playlist_video_items(playlists) if playlists is not None else None
         profile = build_user_interest_profile(
             liked_videos,
             subscriptions,
@@ -132,7 +132,11 @@ def handle_tool(name: str, arguments: Dict[str, Any], requester: object) -> list
                 "unavailable" if liked_videos is None else "available" if liked_videos else "empty"
             ),
             "subscriptions": (
-                "unavailable" if subscriptions is None else "available" if subscriptions else "empty"
+                "unavailable"
+                if subscriptions is None
+                else "available"
+                if subscriptions
+                else "empty"
             ),
             "playlist_videos": (
                 "unavailable"
@@ -189,7 +193,11 @@ def handle_tool(name: str, arguments: Dict[str, Any], requester: object) -> list
             if not isinstance(value, bool):
                 raise ValueError(f"Invalid parameter: {key} must be a boolean.")
         period_days = arguments.get("period_days", 30)
-        if isinstance(period_days, bool) or not isinstance(period_days, int) or not 1 <= period_days <= 365:
+        if (
+            isinstance(period_days, bool)
+            or not isinstance(period_days, int)
+            or not 1 <= period_days <= 365
+        ):
             raise ValueError("Invalid parameter: period_days must be an integer between 1 and 365.")
 
         try:
@@ -246,15 +254,12 @@ def handle_tool(name: str, arguments: Dict[str, Any], requester: object) -> list
             # Library size is unknown up front; charge pages read beyond the estimate.
             _state._charge_library_overrun("analyse_library", estimate, units_before_reads)
 
-        playlist_videos = (
-            _playlist_video_items(playlists) if playlists is not None else None
-        )
+        playlist_videos = _playlist_video_items(playlists) if playlists is not None else None
         snapshot = {
             "snapshot_id": f"snapshot-{uuid.uuid4().hex[:12]}",
             "created_at": time.time(),
             "coverage_complete": all(
-                values is not None
-                for values in (liked_videos, subscriptions, playlist_videos)
+                values is not None for values in (liked_videos, subscriptions, playlist_videos)
             ),
             "collections": {
                 "liked_videos": liked_videos,
@@ -265,23 +270,15 @@ def handle_tool(name: str, arguments: Dict[str, Any], requester: object) -> list
         # Keep a bounded, per-session history for explicit period comparisons.
         with _proposal_lock:
             requester_entries = [
-                entry
-                for entry in _library_snapshots
-                if entry.get("requester") is requester
+                entry for entry in _library_snapshots if entry.get("requester") is requester
             ]
-            previous_snapshot = (
-                requester_entries[-1]["snapshot"] if requester_entries else None
-            )
+            previous_snapshot = requester_entries[-1]["snapshot"] if requester_entries else None
             _library_snapshots.append({"requester": requester, "snapshot": snapshot})
             excess = len(requester_entries) + 1 - 20
             if excess > 0:
-                expired_entry_ids = {
-                    id(entry) for entry in requester_entries[:excess]
-                }
+                expired_entry_ids = {id(entry) for entry in requester_entries[:excess]}
                 _library_snapshots[:] = [
-                    entry
-                    for entry in _library_snapshots
-                    if id(entry) not in expired_entry_ids
+                    entry for entry in _library_snapshots if id(entry) not in expired_entry_ids
                 ]
         analysis = analyze_user_engagement(
             liked_videos,
@@ -293,9 +290,7 @@ def handle_tool(name: str, arguments: Dict[str, Any], requester: object) -> list
         )
         for channel in analysis.get("top_channels", []):
             channel_id = channel.get("channel_id")
-            if isinstance(channel_id, str) and re.fullmatch(
-                r"UC[A-Za-z0-9_-]{22}", channel_id
-            ):
+            if isinstance(channel_id, str) and re.fullmatch(r"UC[A-Za-z0-9_-]{22}", channel_id):
                 channel["url"] = f"https://www.youtube.com/channel/{channel_id}"
         if not compare_to_previous:
             analysis["period_comparison"] = {
@@ -340,12 +335,10 @@ def handle_tool(name: str, arguments: Dict[str, Any], requester: object) -> list
                 "analysis": analysis,
                 "summary": {
                     "item_count": analysis.get("item_count", 0),
-                    "period_comparison_status": analysis.get(
-                        "period_comparison", {}
-                    ).get("status"),
-                    "date_period_comparison_status": analysis.get(
-                        "date_period_comparison", {}
-                    ).get("status"),
+                    "period_comparison_status": analysis.get("period_comparison", {}).get("status"),
+                    "date_period_comparison_status": analysis.get("date_period_comparison", {}).get(
+                        "status"
+                    ),
                     "message": (
                         "Library analysis completed with unavailable collection data."
                         if collection_errors
@@ -368,9 +361,7 @@ def handle_tool(name: str, arguments: Dict[str, Any], requester: object) -> list
                 del _pending_proposals[proposal_id]
             previous_snapshot_count = len(_library_snapshots)
             _library_snapshots[:] = [
-                entry
-                for entry in _library_snapshots
-                if entry.get("requester") is not requester
+                entry for entry in _library_snapshots if entry.get("requester") is not requester
             ]
             deleted_snapshots = previous_snapshot_count - len(_library_snapshots)
         return _text_result(

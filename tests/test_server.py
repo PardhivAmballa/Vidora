@@ -115,7 +115,9 @@ def test_get_similar_videos_tool():
         provider=_StubProvider(),
         quota_service=QuotaAndCacheService(daily_limit=1000, safety_reserve=100),
     )
-    res = asyncio.run(server_mod.handle_call_tool("get_similar_videos", {"video_id": "vid12345678", "top_k": 2}))
+    res = asyncio.run(
+        server_mod.handle_call_tool("get_similar_videos", {"video_id": "vid12345678", "top_k": 2})
+    )
     data = json.loads(res[0].text)
     assert data["source_video_id"] == "vid12345678"
     assert len(data["similar_videos"]) == 2
@@ -202,6 +204,7 @@ def test_get_similar_channels_returns_metadata_ranked_fields():
 
 def test_similar_channels_rank_uses_channel_title_and_description():
     """Ranks the candidate whose title and description match the source."""
+
     class _RankedChannelProvider(_StubProvider):
         def search_candidate_channels(
             self,
@@ -240,6 +243,7 @@ def test_similar_channels_invalid_and_not_found_are_structured_and_cached_result
     tmp_path,
 ):
     """Validates malformed IDs before quota and returns provider not-found errors."""
+
     class _NotFoundProvider(_StubProvider):
         def resolve_channel_identifier(self, _channel_identifier: str) -> Dict[str, Any]:
             raise YouTubeProviderError("CHANNEL_NOT_FOUND", "Channel was not found.")
@@ -295,6 +299,7 @@ def test_similar_channels_cache_does_not_reserve_quota_twice(tmp_path):
 
 def test_quota_reservation_blocks_before_external_calls():
     """Rejects an over-budget request before calling the provider."""
+
     class _CountingProvider(_StubProvider):
         def __init__(self) -> None:
             self.metadata_calls = 0
@@ -340,12 +345,16 @@ def test_get_recommendations_uses_authorized_collections_and_never_watch_history
     assert data["recommendations"]
     assert all(item.get("reason") for item in data["recommendations"])
     assert data["watch_history_used"] is False
-    assert all(item["url"].startswith("https://www.youtube.com/watch?v=") for item in data["recommendations"])
+    assert all(
+        item["url"].startswith("https://www.youtube.com/watch?v=")
+        for item in data["recommendations"]
+    )
     assert all("duration_seconds" in item and "rank" in item for item in data["recommendations"])
 
 
 def test_recommendations_and_analysis_report_empty_or_unavailable_collections():
     """Reports empty and inaccessible collections instead of inventing data."""
+
     class _EmptyProvider(_StubProvider):
         def get_user_liked_videos(self) -> List[Dict[str, Any]]:
             return []
@@ -365,9 +374,7 @@ def test_recommendations_and_analysis_report_empty_or_unavailable_collections():
         provider=_EmptyProvider(),
         quota_service=QuotaAndCacheService(daily_limit=1000, safety_reserve=100),
     )
-    recommendations = asyncio.run(
-        server_mod.handle_call_tool("get_recommendations", {})
-    )
+    recommendations = asyncio.run(server_mod.handle_call_tool("get_recommendations", {}))
     rec_data = json.loads(recommendations[0].text)
     assert rec_data["recommendations"] == []
     assert rec_data["collection_availability"]["liked_videos"] == "empty"
@@ -430,7 +437,9 @@ def test_playlist_proposal_enforces_confirmed_language_metadata():
     )
     proposal = json.loads(response[0].text)["proposal"]
     assert proposal["selected_videos"] == []
-    assert any("language 'en' could not be confirmed" in note for note in proposal["constraint_notes"])
+    assert any(
+        "language 'en' could not be confirmed" in note for note in proposal["constraint_notes"]
+    )
 
 
 def test_playlist_proposal_reports_duration_constraints_and_formatted_output():
@@ -462,6 +471,7 @@ def test_playlist_proposal_reports_duration_constraints_and_formatted_output():
 
 def test_playlist_proposal_excludes_shorts_and_ultra_short_clips():
     """Filters Shorts and clips under two minutes from an educational proposal."""
+
     class _ShortsStubProvider(_StubProvider):
         def search_candidate_videos(self, query: str, max_results: int = 10):
             return [
@@ -506,8 +516,12 @@ def test_playlist_proposal_excludes_shorts_and_ultra_short_clips():
     )
     proposal = json.loads(response[0].text)["proposal"]
     assert [v["video_id"] for v in proposal["selected_videos"]] == ["cQP8WApzIQQ"]
-    assert any("short000001" in note and "filtered out" in note for note in proposal["constraint_notes"])
-    assert any("short000002" in note and "filtered out" in note for note in proposal["constraint_notes"])
+    assert any(
+        "short000001" in note and "filtered out" in note for note in proposal["constraint_notes"]
+    )
+    assert any(
+        "short000002" in note and "filtered out" in note for note in proposal["constraint_notes"]
+    )
 
 
 def test_playlist_confirmation_rejects_replayed_and_expired_proposals(monkeypatch):
@@ -532,13 +546,9 @@ def test_playlist_confirmation_rejects_replayed_and_expired_proposals(monkeypatc
         "proposal": data["proposal"],
     }
 
-    asyncio.run(
-        server_mod.handle_call_tool("create_constrained_playlist", confirmation)
-    )
+    asyncio.run(server_mod.handle_call_tool("create_constrained_playlist", confirmation))
     with pytest.raises(ValueError, match="missing or unrecognized proposal_id"):
-        asyncio.run(
-            server_mod.handle_call_tool("create_constrained_playlist", confirmation)
-        )
+        asyncio.run(server_mod.handle_call_tool("create_constrained_playlist", confirmation))
 
     expired_response = asyncio.run(
         server_mod.handle_call_tool(
@@ -565,6 +575,7 @@ def test_playlist_confirmation_rejects_replayed_and_expired_proposals(monkeypatc
 
 def test_untrusted_candidate_text_is_inert_and_does_not_confirm_playlist():
     """Treats instruction-like titles and descriptions as inert metadata."""
+
     class _InjectionProvider(_StubProvider):
         def __init__(self) -> None:
             self.write_calls = 0
@@ -649,6 +660,7 @@ def test_untrusted_candidate_text_is_inert_and_does_not_confirm_playlist():
 
 def test_playlist_channel_required_is_reported_without_claiming_success():
     """Reports a missing YouTube channel instead of claiming playlist creation."""
+
     class _NoChannelProvider(_StubProvider):
         def create_playlist_and_add_videos(
             self,
@@ -713,9 +725,7 @@ def test_read_only_resources_are_registered_and_do_not_consume_proposals():
         "vidora://quota/status",
         "vidora://playlist/proposal",
     }
-    proposal_contents = asyncio.run(
-        server_mod.handle_read_resource("vidora://playlist/proposal")
-    )
+    proposal_contents = asyncio.run(server_mod.handle_read_resource("vidora://playlist/proposal"))
     proposal_status = json.loads(proposal_contents[0].text)
     assert proposal_status["status"] == "awaiting_confirmation"
     assert server_mod._pending_proposals == original_pending
@@ -723,6 +733,7 @@ def test_read_only_resources_are_registered_and_do_not_consume_proposals():
 
 def test_sdk_sessions_isolate_proposals_and_snapshots_and_can_delete_own_data():
     """Scopes snapshots and proposals to one session and deletes only its data."""
+
     class _Context:
         def __init__(self) -> None:
             self.session = object()
@@ -830,8 +841,7 @@ def test_sdk_sessions_isolate_proposals_and_snapshots_and_can_delete_own_data():
     )
     assert json.loads(deleted_resource.contents[0].text)["status"] == "none"
     assert all(
-        entry["requester"] is second_context.session
-        for entry in server_mod._library_snapshots
+        entry["requester"] is second_context.session for entry in server_mod._library_snapshots
     )
     assert json.loads(second_session_resource.contents[0].text)["status"] == "none"
 
@@ -1110,18 +1120,29 @@ class _PagedResource:
 
 
 class _PagedLibraryClient:
-    def __init__(self, liked_pages: int, subscription_pages: int = 1, subscription_error: int | None = None):
+    def __init__(
+        self, liked_pages: int, subscription_pages: int = 1, subscription_error: int | None = None
+    ):
         self._videos = _PagedResource(
             liked_pages,
             lambda page: {
                 "id": f"liked{page:06d}",
-                "snippet": {"title": "Raft consensus lecture", "channelId": "UC1234567890123456789012"},
+                "snippet": {
+                    "title": "Raft consensus lecture",
+                    "channelId": "UC1234567890123456789012",
+                },
                 "contentDetails": {"duration": "PT20M"},
             },
         )
         self._subscriptions = _PagedResource(
             subscription_pages,
-            lambda page: {"id": f"sub{page}", "snippet": {"title": "Systems Lab", "resourceId": {"channelId": "UC1234567890123456789012"}}},
+            lambda page: {
+                "id": f"sub{page}",
+                "snippet": {
+                    "title": "Systems Lab",
+                    "resourceId": {"channelId": "UC1234567890123456789012"},
+                },
+            },
             error_status=subscription_error,
         )
         self._playlists = _PagedResource(0, lambda page: {})
@@ -1182,7 +1203,9 @@ def test_analyse_library_charges_actual_pages_beyond_estimate_and_survives_resta
     provider = _LibraryProvider.build(_PagedLibraryClient(liked_pages=25))
     server_mod.configure_services(provider=provider, quota_service=quota)
 
-    result = json.loads(asyncio.run(server_mod.handle_call_tool("analyse_library", _LIKED_ONLY))[0].text)
+    result = json.loads(
+        asyncio.run(server_mod.handle_call_tool("analyse_library", _LIKED_ONLY))[0].text
+    )
     assert result["analysis"]["item_count"] == 25
     assert provider.units_sent == 25
     assert quota.get_status()["used_quota"] == 25
@@ -1285,7 +1308,9 @@ def _video(index: int, seconds: int, **extra: Any) -> Dict[str, Any]:
     return {"video_id": f"cat{index:08d}", "seconds": seconds, **extra}
 
 
-def _propose(provider: Any, arguments: Dict[str, Any]) -> tuple[Dict[str, Any], QuotaAndCacheService]:
+def _propose(
+    provider: Any, arguments: Dict[str, Any]
+) -> tuple[Dict[str, Any], QuotaAndCacheService]:
     quota = QuotaAndCacheService(daily_limit=10000, safety_reserve=0)
     server_mod._pending_proposals.clear()
     server_mod.configure_services(provider=provider, quota_service=quota)
@@ -1378,21 +1403,34 @@ class _DatedLibraryProvider(_StubProvider):
 
     def get_user_subscriptions(self) -> List[Dict[str, Any]]:
         self.calls += 1
-        return [{"channel_id": "UC1234567890123456789012", "subscribed_at": self.dates["subscribed_recent"]}]
+        return [
+            {
+                "channel_id": "UC1234567890123456789012",
+                "subscribed_at": self.dates["subscribed_recent"],
+            }
+        ]
 
     def get_user_playlists(self, include_videos: bool = True) -> List[Dict[str, Any]]:
         self.calls += 1
         video = self.get_video_metadata("vid12345678")
-        return [{
-            "playlist_id": "pl1",
-            "videos": [
-                {**video, "added_to_playlist_at": self.dates["added_recent"]},
-                {**video, "video_id": "vid00000002", "added_to_playlist_at": self.dates["added_ten_days"]},
-            ],
-        }]
+        return [
+            {
+                "playlist_id": "pl1",
+                "videos": [
+                    {**video, "added_to_playlist_at": self.dates["added_recent"]},
+                    {
+                        **video,
+                        "video_id": "vid00000002",
+                        "added_to_playlist_at": self.dates["added_ten_days"],
+                    },
+                ],
+            }
+        ]
 
 
-def _analyse(provider: Any, arguments: Dict[str, Any]) -> tuple[Dict[str, Any], QuotaAndCacheService]:
+def _analyse(
+    provider: Any, arguments: Dict[str, Any]
+) -> tuple[Dict[str, Any], QuotaAndCacheService]:
     quota = QuotaAndCacheService(daily_limit=1000, safety_reserve=0)
     server_mod._library_snapshots.clear()
     server_mod.configure_services(provider=provider, quota_service=quota)
@@ -1440,9 +1478,9 @@ def test_snapshot_comparison_is_unchanged_alongside_date_comparison():
     )
     first = json.loads(asyncio.run(server_mod.handle_call_tool("analyse_library", {}))[0].text)
     second = json.loads(
-        asyncio.run(
-            server_mod.handle_call_tool("analyse_library", {"compare_to_previous": True})
-        )[0].text
+        asyncio.run(server_mod.handle_call_tool("analyse_library", {"compare_to_previous": True}))[
+            0
+        ].text
     )
     assert first["analysis"]["period_comparison"]["status"] == "not_requested"
     assert second["analysis"]["period_comparison"]["status"] == "completed"
@@ -1455,7 +1493,10 @@ def test_analyse_library_schema_declares_period_days_bounds():
     tools = {tool.name: tool for tool in asyncio.run(server_mod.handle_list_tools())}
     schema = tools["analyse_library"].input_schema["properties"]["period_days"]
     assert (schema["type"], schema["minimum"], schema["maximum"], schema["default"]) == (
-        "integer", 1, 365, 30
+        "integer",
+        1,
+        365,
+        30,
     )
 
 
@@ -1497,7 +1538,9 @@ def test_requester_falls_back_to_session_or_local_requester():
     assert server_mod._requester_from_context(_RequestContext(plain_session)) is plain_session
     none_connection = _PerRequestSession(None)
     assert server_mod._requester_from_context(_RequestContext(none_connection)) is none_connection
-    assert server_mod._requester_from_context(_RequestContext(None)) is server_state._LOCAL_REQUESTER
+    assert (
+        server_mod._requester_from_context(_RequestContext(None)) is server_state._LOCAL_REQUESTER
+    )
     assert server_mod._requester_from_context(object()) is server_state._LOCAL_REQUESTER
 
 
@@ -1516,7 +1559,9 @@ def test_per_request_sessions_share_proposals_and_snapshots_only_within_a_connec
         return asyncio.run(server_mod._sdk_call_tool(context, _CallParams(name, arguments)))
 
     request = {"topic": "Distributed systems", "total_duration_minutes": 60}
-    proposal = json.loads(call(connection_a, "create_constrained_playlist", request).content[0].text)
+    proposal = json.loads(
+        call(connection_a, "create_constrained_playlist", request).content[0].text
+    )
     confirmation = {
         **request,
         "confirmed": True,
@@ -1531,12 +1576,18 @@ def test_per_request_sessions_share_proposals_and_snapshots_only_within_a_connec
     assert deleted_by_b["deleted_pending_proposals"] == 0
 
     # A later request on connection A, with a new session proxy, confirms it.
-    created = json.loads(call(connection_a, "create_constrained_playlist", confirmation).content[0].text)
+    created = json.loads(
+        call(connection_a, "create_constrained_playlist", confirmation).content[0].text
+    )
     assert created["status"] == "completed"
 
     call(connection_a, "analyse_library", {})
-    compared_a = json.loads(call(connection_a, "analyse_library", {"compare_to_previous": True}).content[0].text)
-    compared_b = json.loads(call(connection_b, "analyse_library", {"compare_to_previous": True}).content[0].text)
+    compared_a = json.loads(
+        call(connection_a, "analyse_library", {"compare_to_previous": True}).content[0].text
+    )
+    compared_b = json.loads(
+        call(connection_b, "analyse_library", {"compare_to_previous": True}).content[0].text
+    )
     assert compared_a["analysis"]["period_comparison"]["status"] == "completed"
     assert compared_b["analysis"]["period_comparison"]["status"] == "not_performed"
 
@@ -1557,7 +1608,9 @@ class _ScopedOAuthCredentials:
         self.account = ""
 
 
-def _oauth_provider(tmp_path, monkeypatch, scopes: List[str]) -> tuple[Any, Any, QuotaAndCacheService]:
+def _oauth_provider(
+    tmp_path, monkeypatch, scopes: List[str]
+) -> tuple[Any, Any, QuotaAndCacheService]:
     """Real provider with fake OAuth credentials; googleapiclient.build returns the e2e fake client."""
     import sys
     from pathlib import Path
@@ -1601,20 +1654,35 @@ def test_read_tools_work_with_read_only_or_youtube_only_token(tmp_path, monkeypa
     assert analysis["analysis"]["item_count"] == 4
 
 
-def test_pending_proposal_survives_write_reauthorization_and_is_then_confirmed(tmp_path, monkeypatch):
+def test_pending_proposal_survives_write_reauthorization_and_is_then_confirmed(
+    tmp_path, monkeypatch
+):
     import src.provider as provider_module
 
     provider, read_only, quota = _oauth_provider(tmp_path, monkeypatch, [READ_ONLY_SCOPE])
     monkeypatch.setattr(provider_module, "load_saved_credentials", lambda: read_only)
-    request = {"topic": "Raft consensus lectures", "total_duration_minutes": 30, "max_video_length_minutes": 15}
+    request = {
+        "topic": "Raft consensus lectures",
+        "total_duration_minutes": 30,
+        "max_video_length_minutes": 15,
+    }
     proposal = json.loads(
-        asyncio.run(server_mod.handle_call_tool("create_constrained_playlist", dict(request)))[0].text
+        asyncio.run(server_mod.handle_call_tool("create_constrained_playlist", dict(request)))[
+            0
+        ].text
     )
-    confirmation = {**request, "confirmed": True, "proposal_id": proposal["proposal_id"], "proposal": proposal["proposal"]}
+    confirmation = {
+        **request,
+        "confirmed": True,
+        "proposal_id": proposal["proposal_id"],
+        "proposal": proposal["proposal"],
+    }
     used_before_confirm = quota.get_status()["used_quota"]
 
     denied = json.loads(
-        asyncio.run(server_mod.handle_call_tool("create_constrained_playlist", confirmation))[0].text
+        asyncio.run(server_mod.handle_call_tool("create_constrained_playlist", confirmation))[
+            0
+        ].text
     )
     assert denied["status"] == "authorization_required"
     assert denied["code"] == "AUTH_REQUIRED"
@@ -1634,10 +1702,14 @@ def test_pending_proposal_survives_write_reauthorization_and_is_then_confirmed(t
         provider_module, "load_saved_credentials", lambda: _ScopedOAuthCredentials([YOUTUBE_SCOPE])
     )
     created = json.loads(
-        asyncio.run(server_mod.handle_call_tool("create_constrained_playlist", confirmation))[0].text
+        asyncio.run(server_mod.handle_call_tool("create_constrained_playlist", confirmation))[
+            0
+        ].text
     )
     assert created["status"] == "completed"
-    assert created["added_video_ids"] == [item["video_id"] for item in proposal["proposal"]["selected_videos"]]
+    assert created["added_video_ids"] == [
+        item["video_id"] for item in proposal["proposal"]["selected_videos"]
+    ]
     write_calls = _fake_inserts(tmp_path)
     assert write_calls[0]["resource"] == "playlists"
     assert write_calls[0]["params"]["body"]["status"]["privacyStatus"] == "private"
@@ -1813,9 +1885,19 @@ def _language_catalog() -> List[Dict[str, Any]]:
 @pytest.mark.parametrize(
     ("value", "expected"),
     [
-        ("English", "en"), ("french", "fr"), ("SPANISH", "es"), ("German", "de"),
-        ("Hindi", "hi"), ("Telugu", "te"), ("Tamil", "ta"), (" Japanese ", "ja"),
-        ("en", "en"), ("EN", "en"), ("en-us", "en-US"), ("pt-BR", "pt-BR"), ("zh-hant", "zh-Hant"),
+        ("English", "en"),
+        ("french", "fr"),
+        ("SPANISH", "es"),
+        ("German", "de"),
+        ("Hindi", "hi"),
+        ("Telugu", "te"),
+        ("Tamil", "ta"),
+        (" Japanese ", "ja"),
+        ("en", "en"),
+        ("EN", "en"),
+        ("en-us", "en-US"),
+        ("pt-BR", "pt-BR"),
+        ("zh-hant", "zh-Hant"),
     ],
 )
 def test_normalize_language_accepts_supported_names_and_codes(value, expected):
@@ -1825,28 +1907,42 @@ def test_normalize_language_accepts_supported_names_and_codes(value, expected):
 def test_language_name_english_selects_en_codes_and_excludes_others():
     data, _ = _propose(
         _LanguageCatalogProvider(_language_catalog()),
-        {"topic": "Machine Learning for Beginners", "total_duration_minutes": 60, "language": "English"},
+        {
+            "topic": "Machine Learning for Beginners",
+            "total_duration_minutes": 60,
+            "language": "English",
+        },
     )
     proposal = data["proposal"]
     assert data["status"] == "awaiting_confirmation"
     assert proposal["language"] == "en"
-    assert [item["video_id"] for item in proposal["selected_videos"]] == ["cat00000000", "cat00000001"]
+    assert [item["video_id"] for item in proposal["selected_videos"]] == [
+        "cat00000000",
+        "cat00000001",
+    ]
     # Wrong language and missing language metadata both stay excluded, naming the requested code.
     for video_id in ("cat00000002", "cat00000003"):
-        assert f"Excluded {video_id} because language 'en' could not be confirmed." in (
-            proposal["constraint_notes"]
+        assert (
+            f"Excluded {video_id} because language 'en' could not be confirmed."
+            in (proposal["constraint_notes"])
         )
 
 
 @pytest.mark.parametrize("value", ["English", "english", "EN", " en "])
 def test_language_names_and_codes_give_the_same_proposal(value):
     arguments = {"topic": "Machine Learning", "total_duration_minutes": 60}
-    reference, _ = _propose(_LanguageCatalogProvider(_language_catalog()), {**arguments, "language": "en"})
-    data, _ = _propose(_LanguageCatalogProvider(_language_catalog()), {**arguments, "language": value})
+    reference, _ = _propose(
+        _LanguageCatalogProvider(_language_catalog()), {**arguments, "language": "en"}
+    )
+    data, _ = _propose(
+        _LanguageCatalogProvider(_language_catalog()), {**arguments, "language": value}
+    )
     assert data["proposal"] == reference["proposal"]
 
 
-@pytest.mark.parametrize("value", ["Klingonish", "en_US", "e", "english-US", "en-", "12", "", "  ", 42, True])
+@pytest.mark.parametrize(
+    "value", ["Klingonish", "en_US", "e", "english-US", "en-", "12", "", "  ", 42, True]
+)
 def test_unsupported_or_malformed_language_is_rejected_before_quota_or_search(value):
     provider = _LanguageCatalogProvider(_language_catalog())
     quota = QuotaAndCacheService(daily_limit=10000, safety_reserve=0)
@@ -1903,7 +1999,9 @@ def test_proposal_made_with_language_name_confirms_with_name_or_code(confirm_lan
     # A different language is still a constraint mismatch and does not consume the proposal.
     with pytest.raises(ValueError, match="do not match the reviewed proposal"):
         asyncio.run(
-            server_mod.handle_call_tool("create_constrained_playlist", {**confirm, "language": "fr"})
+            server_mod.handle_call_tool(
+                "create_constrained_playlist", {**confirm, "language": "fr"}
+            )
         )
     result = json.loads(
         asyncio.run(
@@ -1939,8 +2037,14 @@ class _WriteRecordingProvider(_StubProvider):
         if self.auth_error is not None:
             raise self.auth_error
 
-    def create_playlist_and_add_videos(self, title: str, video_ids=None, description: str = "",
-                                       privacy_status: str = "private", selected_videos=None):
+    def create_playlist_and_add_videos(
+        self,
+        title: str,
+        video_ids=None,
+        description: str = "",
+        privacy_status: str = "private",
+        selected_videos=None,
+    ):
         self.writes.append(
             {"title": title, "video_ids": [item["video_id"] for item in selected_videos or []]}
         )
@@ -1957,7 +2061,9 @@ def _id_only_setup(requester: object | None = None):
     kwargs = {} if requester is None else {"_requester": requester}
     proposal = json.loads(
         asyncio.run(
-            server_mod.handle_call_tool("create_constrained_playlist", dict(ID_ONLY_REQUEST), **kwargs)
+            server_mod.handle_call_tool(
+                "create_constrained_playlist", dict(ID_ONLY_REQUEST), **kwargs
+            )
         )[0].text
     )
     assert proposal["status"] == "awaiting_confirmation"
@@ -1968,7 +2074,9 @@ def _id_only_setup(requester: object | None = None):
 def _confirm(arguments: Dict[str, Any], requester: object | None = None) -> Dict[str, Any]:
     kwargs = {} if requester is None else {"_requester": requester}
     return json.loads(
-        asyncio.run(server_mod.handle_call_tool("create_constrained_playlist", arguments, **kwargs))[0].text
+        asyncio.run(
+            server_mod.handle_call_tool("create_constrained_playlist", arguments, **kwargs)
+        )[0].text
     )
 
 
@@ -2176,8 +2284,12 @@ def test_full_payload_confirmation_still_works_and_tampering_is_still_rejected()
     assert provider.writes == []
 
     result = _confirm(
-        {**ID_ONLY_REQUEST, "confirmed": True, "proposal_id": proposal["proposal_id"],
-         "proposal": proposal["proposal"]}
+        {
+            **ID_ONLY_REQUEST,
+            "confirmed": True,
+            "proposal_id": proposal["proposal_id"],
+            "proposal": proposal["proposal"],
+        }
     )
     assert result["status"] == "completed"
     assert provider.writes == [{"title": "Distributed Systems", "video_ids": _stored_ids(proposal)}]

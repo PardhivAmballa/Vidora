@@ -8,6 +8,7 @@ from typing import Any, Dict, List, Mapping, Optional, Sequence
 from src.similarity import build_metadata_text, rank_by_metadata_similarity
 
 
+# Collections that make up a user's library, and the caveats reported with every analysis.
 COLLECTION_NAMES = ("liked_videos", "subscriptions", "playlist_videos")
 WATCH_HISTORY_NOTE = "Watch history is not available from the YouTube Data API and is not used."
 PUBLISH_DATE_NOTE = (
@@ -28,12 +29,14 @@ ACTIVITY_DATE_NOTE = (
 
 
 def _records(values: Optional[Sequence[Mapping[str, Any]]]) -> List[Dict[str, Any]]:
+    """Copy valid mapping items into plain dicts; None or non-mappings are dropped."""
     if values is None:
         return []
     return [dict(value) for value in values if isinstance(value, Mapping)]
 
 
 def _profile_record(collections: Mapping[str, Sequence[Mapping[str, Any]]]) -> Dict[str, Any]:
+    """Merge every item's text fields into one metadata record that stands for the collections."""
     titles: List[str] = []
     descriptions: List[str] = []
     channel_titles: List[str] = []
@@ -52,9 +55,7 @@ def _profile_record(collections: Mapping[str, Sequence[Mapping[str, Any]]]) -> D
             item_tags = item.get("tags")
             if isinstance(item_tags, list):
                 tags.extend(
-                    tag.strip()
-                    for tag in item_tags
-                    if isinstance(tag, str) and tag.strip()
+                    tag.strip() for tag in item_tags if isinstance(tag, str) and tag.strip()
                 )
     return {
         "title": " ".join(titles),
@@ -65,6 +66,7 @@ def _profile_record(collections: Mapping[str, Sequence[Mapping[str, Any]]]) -> D
 
 
 def _interest_keywords(profile: Mapping[str, Any]) -> List[str]:
+    """List the distinct lowercase words in the profile, sorted for stable output."""
     text = build_metadata_text(dict(profile)).lower()
     return sorted(set(re.findall(r"\b[a-z0-9][a-z0-9'-]{1,}\b", text)))
 
@@ -72,6 +74,7 @@ def _interest_keywords(profile: Mapping[str, Any]) -> List[str]:
 def _score_candidate(
     source: Mapping[str, Any], candidates: Sequence[Mapping[str, Any]]
 ) -> Dict[str, float]:
+    """Score candidates against a source and return {video_id: similarity} (empty if no text)."""
     if not candidates or not build_metadata_text(dict(source)):
         return {}
     try:
@@ -99,17 +102,17 @@ def build_user_interest_profile(
     Candidate recommendations are ranked only from liked-video, subscription, and
     playlist metadata. Existing liked or playlist video IDs are not recommended again.
     """
+    # Normalize inputs, then build one combined profile from all collections.
     collections = {
         "liked_videos": _records(liked_videos),
         "subscriptions": _records(subscriptions),
         "playlist_videos": _records(playlist_videos),
     }
     profile = _profile_record(collections)
-    available_collections = [
-        name for name, items in collections.items() if items
-    ]
+    available_collections = [name for name, items in collections.items() if items]
     candidates = _records(candidate_videos)
 
+    # Never recommend something the user already liked or saved, nor the same candidate twice.
     already_in_library = {
         str(item.get("video_id"))
         for name in ("liked_videos", "playlist_videos")
@@ -126,6 +129,7 @@ def build_user_interest_profile(
             seen_candidate_ids.add(video_id)
         unique_candidates.append(candidate)
 
+    # Score once against the whole profile, and once per collection to explain each match.
     overall_scores = _score_candidate(profile, unique_candidates)
     collection_scores: Dict[str, Dict[str, float]] = {}
     for name in available_collections:
@@ -140,6 +144,7 @@ def build_user_interest_profile(
             for name, scores in collection_scores.items()
             if scores.get(key, 0.0) > 0
         ]
+        # Cite at most the two best-matching collections in the human-readable reason.
         source_scores.sort(key=lambda pair: pair[1], reverse=True)
         if source_scores:
             reasons = [
@@ -160,7 +165,7 @@ def build_user_interest_profile(
     for rank, item in enumerate(scored, start=1):
         item["rank"] = rank
     if top_k is not None:
-        scored = scored[:max(0, int(top_k))]
+        scored = scored[: max(0, int(top_k))]
 
     return {
         "interest_keywords": _interest_keywords(profile),
@@ -190,6 +195,7 @@ def recommend_videos(
 
 
 def _duration_minutes(item: Mapping[str, Any]) -> Optional[float]:
+    """Return an item's length in minutes from seconds, a number, or an ISO 8601 duration."""
     seconds = item.get("duration_seconds")
     if isinstance(seconds, (int, float)) and seconds >= 0:
         return float(seconds) / 60.0
@@ -205,13 +211,14 @@ def _duration_minutes(item: Mapping[str, Any]) -> Optional[float]:
     if not match or not any(match.groups()):
         return None
     days, hours, minutes, seconds_part = match.groups()
-    total_seconds = (
-        (int(days or 0) * 24 + int(hours or 0)) * 60 + int(minutes or 0)
-    ) * 60 + float(seconds_part or 0)
+    total_seconds = ((int(days or 0) * 24 + int(hours or 0)) * 60 + int(minutes or 0)) * 60 + float(
+        seconds_part or 0
+    )
     return total_seconds / 60.0
 
 
 def _published_date(item: Mapping[str, Any]) -> Optional[datetime]:
+    """Parse a video's upload date (not when the user liked or saved it); None if invalid."""
     value = item.get("published_at") or item.get("publishedAt")
     if not isinstance(value, str) or not value.strip():
         return None
@@ -226,6 +233,7 @@ def _collection_values(
     subscriptions: Optional[Sequence[Mapping[str, Any]]],
     playlist_videos: Optional[Sequence[Mapping[str, Any]]],
 ) -> Dict[str, Optional[List[Dict[str, Any]]]]:
+    """Copy the three collections, keeping None to mean "inaccessible or not supplied"."""
     return {
         "liked_videos": None if liked_videos is None else _records(liked_videos),
         "subscriptions": None if subscriptions is None else _records(subscriptions),
@@ -234,8 +242,9 @@ def _collection_values(
 
 
 def _engagement_metrics(
-    collections: Mapping[str, Optional[Sequence[Mapping[str, Any]]]]
+    collections: Mapping[str, Optional[Sequence[Mapping[str, Any]]]],
 ) -> Dict[str, Any]:
+    """Count channels, categories, durations and upload dates across the supplied collections."""
     channel_counts: Counter[tuple[str, str]] = Counter()
     channel_subscriptions: Counter[tuple[str, str]] = Counter()
     category_counts: Counter[str] = Counter()
@@ -322,6 +331,7 @@ def _engagement_metrics(
 
 
 def _snapshot_collections(snapshot: Mapping[str, Any]) -> Dict[str, Optional[List[Dict[str, Any]]]]:
+    """Read collections from a snapshot, accepting both nested and flat layouts."""
     source = snapshot.get("collections")
     if not isinstance(source, Mapping):
         source = snapshot
@@ -335,6 +345,7 @@ def _compare_snapshots(
     current_snapshot: Optional[Mapping[str, Any]],
     previous_snapshot: Optional[Mapping[str, Any]],
 ) -> Dict[str, Any]:
+    """Compare two saved snapshots; reports what is missing instead of guessing."""
     if current_snapshot is None or previous_snapshot is None:
         missing = []
         if previous_snapshot is None:
@@ -347,7 +358,10 @@ def _compare_snapshots(
             "message": "Period comparison requires saved current and previous Vidora snapshots.",
         }
 
-    for label, snapshot in (("current_snapshot", current_snapshot), ("previous_snapshot", previous_snapshot)):
+    for label, snapshot in (
+        ("current_snapshot", current_snapshot),
+        ("previous_snapshot", previous_snapshot),
+    ):
         complete = snapshot.get(
             "coverage_complete",
             snapshot.get("complete", snapshot.get("covers_period", True)),
@@ -410,6 +424,7 @@ def _activity_date(item: Mapping[str, Any], field: str) -> Optional[datetime]:
 
 
 def _top_channels(items: Sequence[Mapping[str, Any]], limit: int = 3) -> List[Dict[str, Any]]:
+    """Return the most frequent channels as dicts, limited to `limit` entries."""
     counts: Counter[tuple[str, str]] = Counter(
         (str(item.get("channel_id") or ""), str(item.get("channel_title") or ""))
         for item in items
@@ -423,7 +438,10 @@ def _top_channels(items: Sequence[Mapping[str, Any]], limit: int = 3) -> List[Di
 
 
 def _average_minutes(items: Sequence[Mapping[str, Any]]) -> Optional[float]:
-    durations = [minutes for minutes in (_duration_minutes(item) for item in items) if minutes is not None]
+    """Average length in minutes of the items that report a duration, or None if none do."""
+    durations = [
+        minutes for minutes in (_duration_minutes(item) for item in items) if minutes is not None
+    ]
     return round(sum(durations) / len(durations), 2) if durations else None
 
 
@@ -484,7 +502,11 @@ def _date_period_comparison(
     now: Optional[datetime] = None,
 ) -> Dict[str, Any]:
     """Compare two equal UTC periods using dates YouTube reports for user activity."""
-    if isinstance(period_days, bool) or not isinstance(period_days, int) or not 1 <= period_days <= 365:
+    if (
+        isinstance(period_days, bool)
+        or not isinstance(period_days, int)
+        or not 1 <= period_days <= 365
+    ):
         raise ValueError("period_days must be an integer between 1 and 365.")
     end = (now or datetime.now(timezone.utc)).astimezone(timezone.utc)
     current_start = end - timedelta(days=period_days)
@@ -503,6 +525,7 @@ def _date_period_comparison(
         )
         if series["status"] == "available"
     ]
+    # A series that could not be built is reported as unavailable, never counted as zero.
     unavailable = [
         name for name in ("playlist_additions", "new_subscriptions") if name not in available
     ]
@@ -525,7 +548,10 @@ def _date_period_comparison(
         "status": status,
         "message": message,
         "period_days": period_days,
-        "current_period": {"start_exclusive": current_start.isoformat(), "end_inclusive": end.isoformat()},
+        "current_period": {
+            "start_exclusive": current_start.isoformat(),
+            "end_inclusive": end.isoformat(),
+        },
         "previous_period": {
             "start_exclusive": previous_start.isoformat(),
             "end_inclusive": current_start.isoformat(),
@@ -548,27 +574,25 @@ def analyze_user_engagement(
 ) -> Dict[str, Any]:
     """Summarize supplied collections without inferring user interaction dates."""
     collections = _collection_values(liked_videos, subscriptions, playlist_videos)
+    # Distinguish "not supplied" (None) from "supplied but empty" so the report stays honest.
     availability = {
         name: (
-            "inaccessible_or_not_supplied"
-            if items is None
-            else "available"
-            if items
-            else "empty"
+            "inaccessible_or_not_supplied" if items is None else "available" if items else "empty"
         )
         for name, items in collections.items()
     }
     missing_or_empty = [
-        f"{name} ({status})"
-        for name, status in availability.items()
-        if status != "available"
+        f"{name} ({status})" for name, status in availability.items() if status != "available"
     ]
     metrics = _engagement_metrics(collections)
     comparison = _compare_snapshots(current_snapshot, previous_snapshot)
     if missing_or_empty:
         availability_message = (
             "Available data: "
-            + (", ".join(name for name, status in availability.items() if status == "available") or "none")
+            + (
+                ", ".join(name for name, status in availability.items() if status == "available")
+                or "none"
+            )
             + ". Missing, empty, or inaccessible data: "
             + ", ".join(missing_or_empty)
             + "."

@@ -71,9 +71,22 @@ class _FakeYouTubeClient:
 def test_extract_video_id_formats():
     provider = YouTubeDataAPIV3Provider(api_key="test-key", client=_FakeYouTubeClient())
     assert provider.extract_video_id("dQw4w9WgXcQ") == "dQw4w9WgXcQ"
-    assert provider.extract_video_id("[https://www.youtube.com/watch?v=dQw4w9WgXcQ](https://www.youtube.com/watch?v=dQw4w9WgXcQ)") == "dQw4w9WgXcQ"
-    assert provider.extract_video_id("[https://youtu.be/dQw4w9WgXcQ](https://youtu.be/dQw4w9WgXcQ)") == "dQw4w9WgXcQ"
-    assert provider.extract_video_id("[https://www.youtube.com/shorts/dQw4w9WgXcQ](https://www.youtube.com/shorts/dQw4w9WgXcQ)") == "dQw4w9WgXcQ"
+    assert (
+        provider.extract_video_id(
+            "[https://www.youtube.com/watch?v=dQw4w9WgXcQ](https://www.youtube.com/watch?v=dQw4w9WgXcQ)"
+        )
+        == "dQw4w9WgXcQ"
+    )
+    assert (
+        provider.extract_video_id("[https://youtu.be/dQw4w9WgXcQ](https://youtu.be/dQw4w9WgXcQ)")
+        == "dQw4w9WgXcQ"
+    )
+    assert (
+        provider.extract_video_id(
+            "[https://www.youtube.com/shorts/dQw4w9WgXcQ](https://www.youtube.com/shorts/dQw4w9WgXcQ)"
+        )
+        == "dQw4w9WgXcQ"
+    )
 
 
 def test_extract_video_id_invalid_raises():
@@ -108,7 +121,9 @@ def test_get_video_metadata_normalizes_fields():
 
 
 def test_get_video_metadata_missing_raises_not_found():
-    provider = YouTubeDataAPIV3Provider(api_key="test-key", client=_FakeYouTubeClient(video_items=[]))
+    provider = YouTubeDataAPIV3Provider(
+        api_key="test-key", client=_FakeYouTubeClient(video_items=[])
+    )
     with pytest.raises(YouTubeProviderError) as exc:
         provider.get_video_metadata("missing1234")
     assert exc.value.code == "VIDEO_NOT_FOUND"

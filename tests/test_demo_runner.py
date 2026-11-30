@@ -17,7 +17,7 @@ def test_load_env_file_preserves_existing_values_and_strips_quotes(tmp_path: Pat
     env_file.write_text(
         "# comment\n"
         "KEEP=from-file\n"
-        "OVERRIDE=\"quoted value\"\n"
+        'OVERRIDE="quoted value"\n'
         "UNQUOTED=value # inline comment\n"
         "export EXPORTED='one two'\n",
         encoding="utf-8",
@@ -68,9 +68,10 @@ def test_parser_and_pytest_summary_support_evaluator_modes():
     assert args.all is True
     assert args.authorize is True
     assert args.confirm_playlist is True
-    assert _pytest_summary(
-        "================ 64 passed in 3.2s ================\n"
-    ) == "64 passed in 3.2s"
+    assert (
+        _pytest_summary("================ 64 passed in 3.2s ================\n")
+        == "64 passed in 3.2s"
+    )
 
 
 def test_needs_browser_authorization_detection(monkeypatch: pytest.MonkeyPatch):
@@ -240,12 +241,16 @@ def test_demo_runner_requests_write_scope_only_for_confirm_playlist(
     monkeypatch.setattr(oauth_mod, "load_saved_credentials", lambda *a, **kw: _Creds([read_scope]))
     assert demo.needs_browser_authorization() is False
     assert demo.needs_browser_authorization(write=True) is True
-    monkeypatch.setattr(oauth_mod, "load_saved_credentials", lambda *a, **kw: _Creds([youtube_scope]))
+    monkeypatch.setattr(
+        oauth_mod, "load_saved_credentials", lambda *a, **kw: _Creds([youtube_scope])
+    )
     assert demo.needs_browser_authorization(write=True) is False
 
     # run_authorization forwards the write flag to the OAuth flow.
     flow_calls = []
-    monkeypatch.setattr(oauth_mod, "run_local_oauth_flow", lambda write=False: flow_calls.append(write))
+    monkeypatch.setattr(
+        oauth_mod, "run_local_oauth_flow", lambda write=False: flow_calls.append(write)
+    )
     demo.DemoRunner(tmp_path, demo.SecretRedactor()).run_authorization(write=True)
     demo.DemoRunner(tmp_path, demo.SecretRedactor()).run_authorization()
     assert flow_calls == [True, False]
@@ -253,8 +258,12 @@ def test_demo_runner_requests_write_scope_only_for_confirm_playlist(
     # main() picks the scope from --confirm-playlist; reports go to tmp_path/logs, not the repo.
     auth_calls = []
     monkeypatch.setattr(demo, "ROOT", tmp_path)
-    monkeypatch.setattr(demo.DemoRunner, "run_authorization", lambda self, write=False: auth_calls.append(write))
-    monkeypatch.setattr(demo.DemoRunner, "run_oauth_checks", lambda self, confirm_playlist=False: None)
+    monkeypatch.setattr(
+        demo.DemoRunner, "run_authorization", lambda self, write=False: auth_calls.append(write)
+    )
+    monkeypatch.setattr(
+        demo.DemoRunner, "run_oauth_checks", lambda self, confirm_playlist=False: None
+    )
     demo.main(["--authorize", "--confirm-playlist"])
     demo.main(["--authorize", "--oauth-checks"])
     # Without --authorize, a read-only saved grant triggers write authorization only for confirm runs.

@@ -81,15 +81,26 @@ def main() -> None:
     if call_log:
         # Evidence record for the tests: isolation settings in effect in this process.
         with open(call_log, "a", encoding="utf-8") as handle:
-            handle.write(json.dumps({
-                "event": "server_started",
-                "scenario": scenario,
-                "network_blocked": socket.create_connection.__name__ == "_guarded_create_connection"
-                and socket.socket.connect.__name__ == "_guarded_connect",
-                "sensitive_env_present": [name for name in SENSITIVE_ENV if os.environ.get(name)],
-                "oauth_token_file_exists": Path(os.environ.get("GOOGLE_OAUTH_TOKEN_FILE", "")).is_file(),
-                "sqlite_enabled": quota.get_status()["sqlite_enabled"],
-            }, sort_keys=True) + "\n")
+            handle.write(
+                json.dumps(
+                    {
+                        "event": "server_started",
+                        "scenario": scenario,
+                        "network_blocked": socket.create_connection.__name__
+                        == "_guarded_create_connection"
+                        and socket.socket.connect.__name__ == "_guarded_connect",
+                        "sensitive_env_present": [
+                            name for name in SENSITIVE_ENV if os.environ.get(name)
+                        ],
+                        "oauth_token_file_exists": Path(
+                            os.environ.get("GOOGLE_OAUTH_TOKEN_FILE", "")
+                        ).is_file(),
+                        "sqlite_enabled": quota.get_status()["sqlite_enabled"],
+                    },
+                    sort_keys=True,
+                )
+                + "\n"
+            )
 
     asyncio.run(server.main())
 

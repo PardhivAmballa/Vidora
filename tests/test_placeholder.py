@@ -71,9 +71,7 @@ def test_list_tools_exposes_current_server_capabilities():
 def test_get_similar_videos_accepts_video_id_and_returns_stub_result():
     """Current implementation supports the staged stub contract for FR-1."""
     _configure_test_services()
-    response = asyncio.run(
-        handle_call_tool("get_similar_videos", {"video_id": "dQw4w9WgXcQ"})
-    )
+    response = asyncio.run(handle_call_tool("get_similar_videos", {"video_id": "dQw4w9WgXcQ"}))
 
     assert len(response) == 1
     data = json.loads(response[0].text)

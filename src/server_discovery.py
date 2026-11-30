@@ -36,7 +36,9 @@ def _channel_search_query(source_channel: Dict[str, Any]) -> str:
     """
     words = _clean_search_words(source_channel.get("title"))
     if not words:
-        words = _clean_search_words(source_channel.get("description"))[:CHANNEL_QUERY_DESCRIPTION_WORDS]
+        words = _clean_search_words(source_channel.get("description"))[
+            :CHANNEL_QUERY_DESCRIPTION_WORDS
+        ]
     if not words:
         return str(source_channel.get("channel_id") or "")
     query = " ".join(words)
@@ -77,6 +79,7 @@ def handle_tool(name: str, arguments: Dict[str, Any]) -> list[types.TextContent]
         if cached is not None:
             return [types.TextContent(type="text", text=cached)]
 
+        # Reserve quota up front: source lookup, one search, and hydrating the top results.
         estimate = (
             YOUTUBE_API_METHOD_COSTS["videos.list"]
             + SEARCH_COST_ESTIMATE
@@ -97,11 +100,11 @@ def handle_tool(name: str, arguments: Dict[str, Any]) -> list[types.TextContent]
             _state._refund_if_no_request_sent("get_similar_videos", estimate, requests_before)
             raise ValueError(f"Provider error ({exc.code}): {exc.message}") from exc
 
+        # Drop the source video itself so it cannot appear as its own match.
         filtered_candidates = [c for c in candidates if c.get("video_id") != video_id]
         # Compare only other videos, then enrich their display metadata.
         ranked = _hydrate_video_results(
-            provider,
-            rank_by_metadata_similarity(source_meta, filtered_candidates, top_k=top_k)
+            provider, rank_by_metadata_similarity(source_meta, filtered_candidates, top_k=top_k)
         )
         for item in ranked:
             score = float(item.get("similarity_score", 0.0))
@@ -144,9 +147,9 @@ def handle_tool(name: str, arguments: Dict[str, Any]) -> list[types.TextContent]
         except YouTubeProviderError as exc:
             return _provider_error_result(exc)
 
-        cache_token = hashlib.sha256(
-            raw_channel_id.strip().casefold().encode("utf-8")
-        ).hexdigest()[:16]
+        cache_token = hashlib.sha256(raw_channel_id.strip().casefold().encode("utf-8")).hexdigest()[
+            :16
+        ]
         cache_key = f"similar_channels:{cache_token}:{top_k}"
         cached = _quota_service.get_cached_entry(cache_key)
         if cached is not None:
@@ -157,9 +160,7 @@ def handle_tool(name: str, arguments: Dict[str, Any]) -> list[types.TextContent]
             else YOUTUBE_API_METHOD_COSTS["channels.list"]
         )
         estimate = (
-            SEARCH_COST_ESTIMATE
-            + resolution_cost
-            + 2 * YOUTUBE_API_METHOD_COSTS["channels.list"]
+            SEARCH_COST_ESTIMATE + resolution_cost + 2 * YOUTUBE_API_METHOD_COSTS["channels.list"]
         )
         requests_before = _state._requests_sent()
         try:
@@ -183,10 +184,7 @@ def handle_tool(name: str, arguments: Dict[str, Any]) -> list[types.TextContent]
             _state._refund_if_no_request_sent("get_similar_channels", estimate, requests_before)
             return _provider_error_result(exc)
 
-        filtered = [
-            item for item in candidates
-            if item.get("channel_id") != channel_id
-        ]
+        filtered = [item for item in candidates if item.get("channel_id") != channel_id]
         # Similarity uses only public channel titles and descriptions.
         ranked = rank_by_metadata_similarity(
             source_channel,
@@ -198,9 +196,11 @@ def handle_tool(name: str, arguments: Dict[str, Any]) -> list[types.TextContent]
             similar_channels.append(
                 {
                     "channel_id": item.get("channel_id", ""),
-                    "url": item.get("url") or (
+                    "url": item.get("url")
+                    or (
                         f"https://www.youtube.com/channel/{item.get('channel_id')}"
-                        if item.get("channel_id") else ""
+                        if item.get("channel_id")
+                        else ""
                     ),
                     "title": item.get("title", ""),
                     "similarity_score": item.get("similarity_score", 0.0),
@@ -211,9 +211,7 @@ def handle_tool(name: str, arguments: Dict[str, Any]) -> list[types.TextContent]
                     ),
                 }
             )
-        source_url = source_channel.get("url") or (
-            f"https://www.youtube.com/channel/{channel_id}"
-        )
+        source_url = source_channel.get("url") or (f"https://www.youtube.com/channel/{channel_id}")
         payload = json.dumps(
             {
                 "source_channel_id": channel_id,

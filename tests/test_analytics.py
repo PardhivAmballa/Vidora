@@ -16,11 +16,19 @@ def test_interest_profile_ranks_candidates_with_collection_grounded_reasons():
             }
         ],
         subscriptions=[
-            {"channel_id": "ch1", "channel_title": "Python Academy", "description": "Python tutorials"}
+            {
+                "channel_id": "ch1",
+                "channel_title": "Python Academy",
+                "description": "Python tutorials",
+            }
         ],
         playlist_videos=[],
         candidate_videos=[
-            {"video_id": "rec1", "title": "Asyncio event loop in Python", "description": "Python tasks"},
+            {
+                "video_id": "rec1",
+                "title": "Asyncio event loop in Python",
+                "description": "Python tasks",
+            },
             {"video_id": "rec2", "title": "Home gardening", "description": "Growing tomatoes"},
             {"video_id": "liked1", "title": "Already liked"},
         ],
@@ -109,7 +117,7 @@ def test_period_comparison_uses_only_supplied_snapshots():
     assert result["period_comparison"]["item_count_change"] == 1
 
 
-_NOW =datetime(2026, 11, 28, 12, 0, tzinfo=timezone.utc)
+_NOW = datetime(2026, 11, 28, 12, 0, tzinfo=timezone.utc)
 
 
 def _added(video_id: str, added_at: str, duration: str = "PT10M", channel=("UCalpha", "Alpha")):
@@ -150,12 +158,18 @@ def test_date_period_comparison_counts_each_activity_in_exactly_one_utc_period()
     assert comparison["previous_period"]["end_inclusive"] == "2026-10-29T12:00:00+00:00"
 
     additions = comparison["playlist_additions"]
-    assert (additions["current_count"], additions["previous_count"], additions["change"]) == (3, 2, 1)
+    assert (additions["current_count"], additions["previous_count"], additions["change"]) == (
+        3,
+        2,
+        1,
+    )
     assert additions["outside_periods_count"] == 2
     assert additions["undated_count"] == 0
     total = (
-        additions["current_count"] + additions["previous_count"]
-        + additions["outside_periods_count"] + additions["undated_count"]
+        additions["current_count"]
+        + additions["previous_count"]
+        + additions["outside_periods_count"]
+        + additions["undated_count"]
     )
     assert total == len(playlist_videos)
     assert additions["current_average_duration_minutes"] == 20.0

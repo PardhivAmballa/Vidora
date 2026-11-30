@@ -22,11 +22,11 @@ This project note tracks the design work for Stage 2 after completing the Stage 
 
 ## Functional requirement traceability
 
-- [[FR-1]]: Similar video ranking and metadata-based recommendation design
-- [[FR-2]]: Similar channel ranking and metadata comparison design
-- [[FR-3]]: Recommendation logic based on liked videos, subscriptions, and playlists
-- [[FR-4]]: Engagement analysis and trend summary from user library data
-- [[FR-5]]: Playlist proposal, confirmation gate, and post-confirmation creation flow
+- **FR-1**: Similar video ranking and metadata-based recommendation design
+- **FR-2**: Similar channel ranking and metadata comparison design
+- **FR-3**: Recommendation logic based on liked videos, subscriptions, and playlists
+- **FR-4**: Engagement analysis and trend summary from user library data
+- **FR-5**: Playlist proposal, confirmation gate, and post-confirmation creation flow
 
 ## Design tasks
 

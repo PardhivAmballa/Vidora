@@ -49,10 +49,12 @@ def configure_services(
     elif _quota_service is None:
         _quota_service = QuotaAndCacheService()
 
+
 def _parse_iso_duration_minutes(duration_str: str) -> Optional[float]:
     """Parse an ISO-8601 duration into minutes."""
     seconds = _parse_iso_duration_seconds(duration_str)
     return seconds / 60.0 if seconds is not None else None
+
 
 def _parse_iso_duration_seconds(duration_str: str) -> Optional[int]:
     """Parse an ISO-8601 duration into whole seconds."""
@@ -71,6 +73,7 @@ def _parse_iso_duration_seconds(duration_str: str) -> Optional[int]:
     seconds = int(match.group(4) or 0)
     return (((days * 24 + hours) * 60 + minutes) * 60) + seconds
 
+
 def _video_duration_minutes(item: Dict[str, Any]) -> Optional[float]:
     """Read duration from the available field and return it in minutes."""
     duration = item.get("duration")
@@ -86,6 +89,7 @@ def _video_duration_minutes(item: Dict[str, Any]) -> Optional[float]:
         return float(minutes)
     return None
 
+
 def _format_duration(seconds: Optional[int]) -> Optional[str]:
     """Format seconds as a readable minutes:seconds or hours:minutes:seconds value."""
     if seconds is None:
@@ -95,6 +99,7 @@ def _format_duration(seconds: Optional[int]) -> Optional[str]:
     if hours:
         return f"{hours}:{minutes:02d}:{seconds_part:02d}"
     return f"{minutes}:{seconds_part:02d}"
+
 
 def _video_result(item: Dict[str, Any], reason: Optional[str] = None) -> Dict[str, Any]:
     """Add canonical URLs and consistent duration fields to a video result."""
@@ -128,6 +133,7 @@ def _video_result(item: Dict[str, Any], reason: Optional[str] = None) -> Dict[st
         result["reason"] = reason
     return result
 
+
 def _hydrate_video_results(
     provider: BaseYouTubeProvider,
     items: List[Dict[str, Any]],
@@ -158,6 +164,7 @@ def _hydrate_video_results(
         hydrated.append(_video_result(result))
     return hydrated
 
+
 def _requester_from_context(context: Any) -> object:
     """Return the MCP session identity used to isolate private in-memory data."""
     session = getattr(context, "session", None)
@@ -167,9 +174,11 @@ def _requester_from_context(context: Any) -> object:
     connection = getattr(session, "_connection", None)
     return connection if connection is not None else session
 
+
 def _text_result(payload: Dict[str, Any]) -> list[types.TextContent]:
     """Encode a dictionary as the text content returned by MCP tools."""
     return [types.TextContent(type="text", text=json.dumps(payload, indent=2))]
+
 
 def _authorization_error_result(
     exc: YouTubeProviderError, write: bool = False
@@ -189,6 +198,7 @@ def _authorization_error_result(
         }
     )
 
+
 def _provider_error_result(exc: YouTubeProviderError) -> list[types.TextContent]:
     """Return a structured response for a provider error."""
     return _text_result(
@@ -199,10 +209,12 @@ def _provider_error_result(exc: YouTubeProviderError) -> list[types.TextContent]
         }
     )
 
+
 def _requests_sent() -> Optional[int]:
     """Read the provider's YouTube request counter, if it has one."""
     count = getattr(_provider, "requests_sent", None)
     return count if isinstance(count, int) and not isinstance(count, bool) else None
+
 
 def _refund_if_no_request_sent(operation: str, cost: int, before: Optional[int]) -> None:
     """Release a reservation when no YouTube request was made since `before`."""
@@ -210,12 +222,16 @@ def _refund_if_no_request_sent(operation: str, cost: int, before: Optional[int])
     if before is not None and _requests_sent() == before:
         _quota_service.release_usage(operation, cost)
 
+
 def _units_sent() -> Optional[int]:
     """Read the provider's YouTube quota-unit counter, if it has one."""
     count = getattr(_provider, "units_sent", None)
     return count if isinstance(count, int) and not isinstance(count, bool) else None
 
-def _charge_library_overrun(operation: str, read_estimate: int, units_before: Optional[int]) -> None:
+
+def _charge_library_overrun(
+    operation: str, read_estimate: int, units_before: Optional[int]
+) -> None:
     """Charge library-read units that exceeded the up-front estimate (never refunds)."""
     assert _quota_service is not None
     units_now = _units_sent()
@@ -228,6 +244,7 @@ def _charge_library_overrun(operation: str, read_estimate: int, units_before: Op
             f"{operation}:library_overrun", estimated_cost=0, actual_cost=overrun
         )
 
+
 def _check_user_authorization(write: bool = False) -> None:
     """Require the configured provider to have the requested OAuth access."""
     assert _provider is not None
@@ -235,6 +252,7 @@ def _check_user_authorization(write: bool = False) -> None:
         _provider.check_authorization(write=write)
     except NotImplementedError:
         return
+
 
 def _playlist_video_items(playlists: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
     """Flatten videos from playlist records into one analysis collection."""

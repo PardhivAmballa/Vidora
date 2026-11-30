@@ -6,7 +6,7 @@ description: Queries the Obsidian Second Brain vault (`brain/`) to retrieve tech
 # brain-query Skill
 
 ## Purpose
-Enables automated agents and developers to search, read, and synthesize information stored across the Obsidian PARA vault (`brain/inbox/`, `brain/projects/`, `brain/areas/`, `brain/resources/`, `brain/archive/`) while maintaining explicit `[[wikilinks]]` traceability.
+Enables automated agents and developers to search, read, and synthesize information stored across the Obsidian PARA vault (`brain/inbox.md`, `brain/projects/`, `brain/areas/`, `brain/resources/`, `brain/archive/`) while maintaining explicit `[[wikilinks]]` traceability.
 
 ## Workflow Instructions
 1. **Index Discovery:** Always scan `brain/index.md` first to understand the current structure and available entry points of the Second Brain.

@@ -30,12 +30,14 @@ class _Channels:
         elif params.get("forHandle"):
             handle = params["forHandle"].lower()
             matches = [
-                row for row in self.rows
+                row
+                for row in self.rows
                 if (row.get("snippet") or {}).get("customUrl", "").lower() == handle
             ]
         elif params.get("forUsername"):
             matches = [
-                row for row in self.rows
+                row
+                for row in self.rows
                 if (row.get("snippet") or {}).get("customUrl", "").lower()
                 == params["forUsername"].lower()
             ]
@@ -49,7 +51,7 @@ class _Search:
         self.rows = rows
 
     def list(self, **params: Any) -> _Request:
-        return _Request({"items": self.rows[:params.get("maxResults", 50)]})
+        return _Request({"items": self.rows[: params.get("maxResults", 50)]})
 
 
 class _ChannelClient:
@@ -296,28 +298,49 @@ class _LibraryClient:
             }
         )
         self.subscription_pages = _PageResource(
-            {"": {"items": [{"id": "sub1", "snippet": {
-                "title": "Math Channel",
-                "description": "Math lessons",
-                "publishedAt": "2024-02-01",
-                "resourceId": {"channelId": "UC1234567890123456789012"},
-            }}]}}
+            {
+                "": {
+                    "items": [
+                        {
+                            "id": "sub1",
+                            "snippet": {
+                                "title": "Math Channel",
+                                "description": "Math lessons",
+                                "publishedAt": "2024-02-01",
+                                "resourceId": {"channelId": "UC1234567890123456789012"},
+                            },
+                        }
+                    ]
+                }
+            }
         )
         self.playlist_pages = _PageResource(
-            {"": {"items": [{
-                "id": "pl1",
-                "snippet": {"title": "Saved lessons"},
-                "contentDetails": {"itemCount": 1},
-            }]}}
+            {
+                "": {
+                    "items": [
+                        {
+                            "id": "pl1",
+                            "snippet": {"title": "Saved lessons"},
+                            "contentDetails": {"itemCount": 1},
+                        }
+                    ]
+                }
+            }
         )
         self.playlist_item_pages = _PageResource(
-            {"": {"items": [{
-                "id": "pli1",
-                "snippet": {
-                    "position": 0,
-                    "resourceId": {"videoId": "abcdefghijk"},
-                },
-            }]}}
+            {
+                "": {
+                    "items": [
+                        {
+                            "id": "pli1",
+                            "snippet": {
+                                "position": 0,
+                                "resourceId": {"videoId": "abcdefghijk"},
+                            },
+                        }
+                    ]
+                }
+            }
         )
 
     def videos(self) -> _PageResource:
@@ -353,36 +376,58 @@ def test_user_collections_paginate_and_normalize_without_watch_history():
 def test_playlist_collection_hydrates_playlist_item_video_metadata():
     class _PlaylistReadClient:
         def playlists(self) -> Any:
-            return _PageResource({"": {"items": [{
-                "id": "playlist1",
-                "snippet": {"title": "Algorithms"},
-                "contentDetails": {"itemCount": 1},
-            }]}})
+            return _PageResource(
+                {
+                    "": {
+                        "items": [
+                            {
+                                "id": "playlist1",
+                                "snippet": {"title": "Algorithms"},
+                                "contentDetails": {"itemCount": 1},
+                            }
+                        ]
+                    }
+                }
+            )
 
         def playlistItems(self) -> Any:
-            return _PageResource({"": {"items": [{
-                "id": "playlistItem1",
-                "snippet": {
-                    "position": 0,
-                    "resourceId": {"videoId": "abcdefghijk"},
-                },
-            }]}})
+            return _PageResource(
+                {
+                    "": {
+                        "items": [
+                            {
+                                "id": "playlistItem1",
+                                "snippet": {
+                                    "position": 0,
+                                    "resourceId": {"videoId": "abcdefghijk"},
+                                },
+                            }
+                        ]
+                    }
+                }
+            )
 
         def videos(self) -> Any:
             class _HydratedVideos:
                 def list(self, **params: Any) -> _Request:
-                    return _Request({"items": [{
-                        "id": params["id"],
-                        "snippet": {
-                            "title": "Algorithms lesson",
-                            "channelId": "UC1234567890123456789012",
-                            "channelTitle": "CS Academy",
-                            "categoryId": "27",
-                            "tags": ["graphs"],
-                            "defaultLanguage": "en",
-                        },
-                        "contentDetails": {"duration": "PT8M"},
-                    }]})
+                    return _Request(
+                        {
+                            "items": [
+                                {
+                                    "id": params["id"],
+                                    "snippet": {
+                                        "title": "Algorithms lesson",
+                                        "channelId": "UC1234567890123456789012",
+                                        "channelTitle": "CS Academy",
+                                        "categoryId": "27",
+                                        "tags": ["graphs"],
+                                        "defaultLanguage": "en",
+                                    },
+                                    "contentDetails": {"duration": "PT8M"},
+                                }
+                            ]
+                        }
+                    )
 
             return _HydratedVideos()
 
@@ -410,12 +455,14 @@ class _PlaylistItems:
 
     def list(self, **params: Any) -> _Request:
         self.list_calls += 1
-        return _Request({
-            "items": [
-                {"snippet": {"resourceId": {"videoId": video_id}}}
-                for video_id in self.verify_ids
-            ]
-        })
+        return _Request(
+            {
+                "items": [
+                    {"snippet": {"resourceId": {"videoId": video_id}}}
+                    for video_id in self.verify_ids
+                ]
+            }
+        )
 
 
 class _WriteClient:
@@ -423,9 +470,9 @@ class _WriteClient:
         self.items = _PlaylistItems(verify_ids, timeout_first_insert)
 
     def playlists(self) -> Any:
-        return type("Playlists", (), {
-            "insert": lambda _self, **_params: _Request({"id": "playlist1"})
-        })()
+        return type(
+            "Playlists", (), {"insert": lambda _self, **_params: _Request({"id": "playlist1"})}
+        )()
 
     def playlistItems(self) -> _PlaylistItems:
         return self.items
@@ -540,26 +587,45 @@ def test_units_sent_uses_method_costs_and_counts_retries():
 def test_playlist_and_subscription_activity_dates_are_kept_separately_from_upload_dates():
     class _DatedClient:
         def playlists(self) -> Any:
-            return _PageResource({"": {"items": [{"id": "playlist1", "snippet": {"title": "Systems"}}]}})
+            return _PageResource(
+                {"": {"items": [{"id": "playlist1", "snippet": {"title": "Systems"}}]}}
+            )
 
         def playlistItems(self) -> Any:
-            return _PageResource({"": {"items": [{
-                "id": "playlistItem1",
-                "snippet": {
-                    "position": 0,
-                    "publishedAt": "2026-11-01T10:00:00Z",  # when it was added to the playlist
-                    "resourceId": {"videoId": "abcdefghijk"},
-                },
-            }]}})
+            return _PageResource(
+                {
+                    "": {
+                        "items": [
+                            {
+                                "id": "playlistItem1",
+                                "snippet": {
+                                    "position": 0,
+                                    "publishedAt": "2026-11-01T10:00:00Z",  # when it was added to the playlist
+                                    "resourceId": {"videoId": "abcdefghijk"},
+                                },
+                            }
+                        ]
+                    }
+                }
+            )
 
         def videos(self) -> Any:
             class _Videos:
                 def list(self, **params: Any) -> _Request:
-                    return _Request({"items": [{
-                        "id": params["id"],
-                        "snippet": {"title": "Raft", "publishedAt": "2019-05-01T00:00:00Z"},
-                        "contentDetails": {"duration": "PT8M"},
-                    }]})
+                    return _Request(
+                        {
+                            "items": [
+                                {
+                                    "id": params["id"],
+                                    "snippet": {
+                                        "title": "Raft",
+                                        "publishedAt": "2019-05-01T00:00:00Z",
+                                    },
+                                    "contentDetails": {"duration": "PT8M"},
+                                }
+                            ]
+                        }
+                    )
 
             return _Videos()
 
@@ -568,14 +634,16 @@ def test_playlist_and_subscription_activity_dates_are_kept_separately_from_uploa
     assert video["added_to_playlist_at"] == "2026-11-01T10:00:00Z"
     assert video["published_at"] == "2019-05-01T00:00:00Z"
 
-    subscription = YouTubeDataAPIV3Provider._normalize_subscription({
-        "id": "sub1",
-        "snippet": {
-            "title": "Systems Lab",
-            "publishedAt": "2026-10-05T08:00:00Z",
-            "resourceId": {"channelId": "UC1234567890123456789012"},
-        },
-    })
+    subscription = YouTubeDataAPIV3Provider._normalize_subscription(
+        {
+            "id": "sub1",
+            "snippet": {
+                "title": "Systems Lab",
+                "publishedAt": "2026-10-05T08:00:00Z",
+                "resourceId": {"channelId": "UC1234567890123456789012"},
+            },
+        }
+    )
     assert subscription["subscribed_at"] == "2026-10-05T08:00:00Z"
     assert subscription["published_at"] == "2026-10-05T08:00:00Z"
 
@@ -616,11 +684,30 @@ def test_non_json_http_error_does_not_leak_key_or_url():
 
 
 def test_json_http_errors_keep_codes_and_messages_without_leaking():
-    quota = _http_error(403, _json.dumps({"error": {
-        "code": 403, "message": "The request cannot be completed because you have exceeded your quota.",
-        "errors": [{"reason": "quotaExceeded"}]}}).encode())
-    not_found = _http_error(404, _json.dumps({"error": {
-        "code": 404, "message": "Video not found.", "errors": [{"reason": "notFound"}]}}).encode())
+    quota = _http_error(
+        403,
+        _json.dumps(
+            {
+                "error": {
+                    "code": 403,
+                    "message": "The request cannot be completed because you have exceeded your quota.",
+                    "errors": [{"reason": "quotaExceeded"}],
+                }
+            }
+        ).encode(),
+    )
+    not_found = _http_error(
+        404,
+        _json.dumps(
+            {
+                "error": {
+                    "code": 404,
+                    "message": "Video not found.",
+                    "errors": [{"reason": "notFound"}],
+                }
+            }
+        ).encode(),
+    )
     no_message = _http_error(500, _json.dumps({"error": {"code": 500}}).encode())
 
     mapped_quota = YouTubeDataAPIV3Provider._mapped_api_error(quota, "search.list")
@@ -661,7 +748,9 @@ def test_tool_error_output_contains_no_secret_or_request_url():
             return self
 
         def list(self, **_params: Any) -> _Request:
-            return _Request(error=_http_error(502, b"<html>Bad Gateway</html>", reason="Bad Gateway"))
+            return _Request(
+                error=_http_error(502, b"<html>Bad Gateway</html>", reason="Bad Gateway")
+            )
 
     provider = YouTubeDataAPIV3Provider(client=_FailingClient(), read_retries=0)
     server_mod.configure_services(
@@ -685,7 +774,9 @@ def test_error_type_detection_still_works_after_sanitizing():
 
 def test_fake_oauth_access_token_is_redacted():
     error = RuntimeError(f"token refresh failed: Bearer {_FAKE_ACCESS_TOKEN} was rejected")
-    mapped = YouTubeDataAPIV3Provider._mapped_api_error(error, "playlists.insert", authenticated=True)
+    mapped = YouTubeDataAPIV3Provider._mapped_api_error(
+        error, "playlists.insert", authenticated=True
+    )
     assert _FAKE_ACCESS_TOKEN not in mapped.message
     assert "ya29" + "." not in mapped.message
     assert "[REDACTED]" in mapped.message

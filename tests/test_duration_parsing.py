@@ -98,7 +98,9 @@ def test_format_duration_boundaries(seconds, expected):
 
 
 @pytest.mark.parametrize(("duration", "expected_seconds"), VALID_YOUTUBE_DURATIONS)
-def test_analytics_parser_agrees_with_playlist_parser_for_youtube_formats(duration, expected_seconds):
+def test_analytics_parser_agrees_with_playlist_parser_for_youtube_formats(
+    duration, expected_seconds
+):
     analytics_minutes = analytics_duration_minutes({"duration": duration})
     playlist_minutes = _parse_iso_duration_minutes(duration)
     assert analytics_minutes is not None and playlist_minutes is not None
@@ -106,7 +108,9 @@ def test_analytics_parser_agrees_with_playlist_parser_for_youtube_formats(durati
     assert analytics_minutes == pytest.approx(playlist_minutes)
 
 
-@pytest.mark.parametrize("duration", [value for value in INVALID_DURATIONS if isinstance(value, str)])
+@pytest.mark.parametrize(
+    "duration", [value for value in INVALID_DURATIONS if isinstance(value, str)]
+)
 def test_analytics_parser_returns_none_for_invalid_strings(duration):
     assert analytics_duration_minutes({"duration": duration}) is None
 
@@ -125,7 +129,9 @@ def test_video_result_adds_consistent_duration_fields():
 
     zero = _video_result({"video_id": "abcdefghijk", "duration": "P0D"})
     assert (zero["duration_seconds"], zero["duration_minutes"], zero["duration_formatted"]) == (
-        0, 0.0, "0:00"
+        0,
+        0.0,
+        "0:00",
     )
 
     invalid = _video_result({"video_id": "abcdefghijk", "duration": "not-a-duration"})

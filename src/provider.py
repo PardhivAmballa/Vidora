@@ -42,6 +42,7 @@ def _sanitize_error_text(text: str) -> str:
 
 
 def _parse_channel_identifier(channel_identifier: str) -> tuple[str, str]:
+    """Classify a channel ID, @handle, username or URL as (kind, value); reject invalid input."""
     if not channel_identifier or not isinstance(channel_identifier, str):
         raise YouTubeProviderError(
             "INVALID_CHANNEL_ID",
@@ -65,8 +66,7 @@ def _parse_channel_identifier(channel_identifier: str) -> tuple[str, str]:
         cleaned if "://" in cleaned else f"https://www.youtube.com/{cleaned.lstrip('/')}"
     )
     if parsed.netloc and not (
-        parsed.netloc.lower() == "youtube.com"
-        or parsed.netloc.lower().endswith(".youtube.com")
+        parsed.netloc.lower() == "youtube.com" or parsed.netloc.lower().endswith(".youtube.com")
     ):
         raise YouTubeProviderError(
             "INVALID_CHANNEL_ID", "Channel URL must be a YouTube URL.", recoverable=False
@@ -210,6 +210,7 @@ class YouTubeDataAPIV3Provider(BaseYouTubeProvider):
         self.units_sent = 0
 
     def _get_client(self) -> Any:
+        """Return the API-key client, building it on first use; raise if no key is configured."""
         if self._injected_client:
             return self._client
         if self._api_client is not None:
@@ -235,6 +236,7 @@ class YouTubeDataAPIV3Provider(BaseYouTubeProvider):
 
     @staticmethod
     def _error_details(exc: Exception) -> tuple[Optional[int], set[str], str]:
+        """Extract (HTTP status, error reasons, message text) from a Google API exception."""
         response = getattr(exc, "resp", None)
         status = getattr(response, "status", None) or getattr(exc, "status_code", None)
         reasons: set[str] = set()
@@ -273,14 +275,14 @@ class YouTubeDataAPIV3Provider(BaseYouTubeProvider):
         *,
         authenticated: bool = False,
     ) -> YouTubeProviderError:
+        """Translate an API exception into a YouTubeProviderError with a specific, non-misleading code."""
         if isinstance(exc, YouTubeProviderError):
             return exc
         status, reasons, details = cls._error_details(exc)
         normalized = details.lower()
         channel_markers = ("youtubesignuprequired", "channelrequired", "channelnotfound")
-        if (
-            any(marker in reason for reason in reasons for marker in channel_markers)
-            or any(marker in normalized for marker in channel_markers)
+        if any(marker in reason for reason in reasons for marker in channel_markers) or any(
+            marker in normalized for marker in channel_markers
         ):
             return YouTubeProviderError(
                 "CHANNEL_REQUIRED",
@@ -320,9 +322,11 @@ class YouTubeDataAPIV3Provider(BaseYouTubeProvider):
                 recoverable=True,
             )
         if status == 403:
-            if reasons.intersection({"insufficientpermissions", "insufficientauthentication"}) or (
-                "insufficient" in normalized and "permission" in normalized
-            ) or ("scope" in normalized and "insufficient" in normalized):
+            if (
+                reasons.intersection({"insufficientpermissions", "insufficientauthentication"})
+                or ("insufficient" in normalized and "permission" in normalized)
+                or ("scope" in normalized and "insufficient" in normalized)
+            ):
                 return YouTubeProviderError(
                     "INSUFFICIENT_PERMISSIONS",
                     f"OAuth credentials lack required permissions or scopes for {operation}: {details}",
@@ -359,6 +363,7 @@ class YouTubeDataAPIV3Provider(BaseYouTubeProvider):
         authenticated: bool = False,
         read_only: bool = False,
     ) -> Dict[str, Any]:
+        """Run one API request, counting quota, retrying safe reads, and mapping failures to provider errors."""
         attempts = self._read_retries + 1 if read_only else 1
         refreshed_auth = False
         for attempt in range(attempts):
@@ -410,9 +415,11 @@ class YouTubeDataAPIV3Provider(BaseYouTubeProvider):
 
     @classmethod
     def _auth_error(cls) -> YouTubeProviderError:
+        """Build the standard AUTH_REQUIRED error that tells the user to authorize again."""
         return YouTubeProviderError("AUTH_REQUIRED", cls.AUTH_REQUIRED_MESSAGE, recoverable=False)
 
     def _get_user_client(self, *, write: bool = False) -> Any:
+        """Return an OAuth-backed client for the user's own data, refreshing credentials; `write` needs write scope."""
         if self._injected_client:
             return self._client
         credentials = self.oauth_credentials
@@ -421,7 +428,9 @@ class YouTubeDataAPIV3Provider(BaseYouTubeProvider):
                 credentials = load_saved_credentials()
             else:
                 try:
-                    credentials = refresh_credentials(credentials, token_output_path=_resolve_token_path())
+                    credentials = refresh_credentials(
+                        credentials, token_output_path=_resolve_token_path()
+                    )
                 except TypeError:
                     credentials = refresh_credentials(credentials)
             self.oauth_credentials = credentials
@@ -473,7 +482,10 @@ class YouTubeDataAPIV3Provider(BaseYouTubeProvider):
 
     @staticmethod
     def _has_any_scope(credentials: Any, permitted: set[str]) -> bool:
-        scopes = getattr(credentials, "granted_scopes", None) or getattr(credentials, "scopes", None)
+        """True if the credentials were granted at least one of the permitted scopes."""
+        scopes = getattr(credentials, "granted_scopes", None) or getattr(
+            credentials, "scopes", None
+        )
         if isinstance(scopes, str):
             scope_set = set(scopes.split())
         elif scopes:
@@ -499,7 +511,9 @@ class YouTubeDataAPIV3Provider(BaseYouTubeProvider):
         for attribute in ("client_id", "account"):
             before, after = getattr(current, attribute, None), getattr(candidate, attribute, None)
             if before and after and before != after:
-                logger.warning("Saved OAuth token has a different %s; keeping current credentials.", attribute)
+                logger.warning(
+                    "Saved OAuth token has a different %s; keeping current credentials.", attribute
+                )
                 return None
         return candidate
 
@@ -515,6 +529,7 @@ class YouTubeDataAPIV3Provider(BaseYouTubeProvider):
         authenticated: bool = False,
         **params: Any,
     ) -> List[Dict[str, Any]]:
+        """Fetch every page of a list endpoint (50 per page) and return the combined items."""
         items: List[Dict[str, Any]] = []
         page_token: Optional[str] = None
         while True:
@@ -534,6 +549,7 @@ class YouTubeDataAPIV3Provider(BaseYouTubeProvider):
                 return items
 
     def extract_video_id(self, video_id_or_url: str) -> str:
+        """Return the 11-character video ID from a bare ID or a watch, embed, shorts or youtu.be URL."""
         if not video_id_or_url or not isinstance(video_id_or_url, str):
             raise YouTubeProviderError(
                 code="INVALID_VIDEO_ID",
@@ -561,6 +577,7 @@ class YouTubeDataAPIV3Provider(BaseYouTubeProvider):
         )
 
     def _normalize_video_item(self, item: Dict[str, Any]) -> Dict[str, Any]:
+        """Flatten a raw videos.list item into Vidora's metadata dict, using empty defaults."""
         snippet = item.get("snippet") or {}
         content_details = item.get("contentDetails") or {}
         return {
@@ -578,6 +595,7 @@ class YouTubeDataAPIV3Provider(BaseYouTubeProvider):
         }
 
     def get_video_metadata(self, video_id_or_url: str) -> Dict[str, Any]:
+        """Fetch normalized metadata for one video by ID or URL (videos.list)."""
         video_id = self.extract_video_id(video_id_or_url)
         client = self._get_client()
         try:
@@ -605,6 +623,7 @@ class YouTubeDataAPIV3Provider(BaseYouTubeProvider):
         return self._normalize_video_item(items[0])
 
     def search_candidate_videos(self, query: str, max_results: int = 10) -> List[Dict[str, Any]]:
+        """Search for videos matching a query (search.list); returns snippet fields only, not durations."""
         if not query or not query.strip():
             raise YouTubeProviderError(
                 code="INVALID_QUERY",
@@ -652,9 +671,11 @@ class YouTubeDataAPIV3Provider(BaseYouTubeProvider):
         return results
 
     def get_channel_metadata(self, channel_identifier: str) -> Dict[str, Any]:
+        """Return normalized metadata for a channel ID, @handle, username or URL."""
         return self.resolve_channel_identifier(channel_identifier)
 
     def _normalize_channel_item(self, item: Dict[str, Any]) -> Dict[str, Any]:
+        """Flatten a raw channels.list item into Vidora's channel metadata dict."""
         snippet = item.get("snippet") or {}
         content_details = item.get("contentDetails") or {}
         related_playlists = content_details.get("relatedPlaylists") or {}
@@ -670,9 +691,14 @@ class YouTubeDataAPIV3Provider(BaseYouTubeProvider):
             "uploads_playlist_id": related_playlists.get("uploads") or "",
         }
 
-    def _lookup_channel(self, *, channel_id: Optional[str] = None,
-                        handle: Optional[str] = None,
-                        username: Optional[str] = None) -> Dict[str, Any]:
+    def _lookup_channel(
+        self,
+        *,
+        channel_id: Optional[str] = None,
+        handle: Optional[str] = None,
+        username: Optional[str] = None,
+    ) -> Dict[str, Any]:
+        """Look up one channel by exactly one of ID, handle or username (channels.list)."""
         client = self._get_client()
         params: Dict[str, str] = {"part": "snippet,contentDetails"}
         if channel_id:
@@ -707,6 +733,7 @@ class YouTubeDataAPIV3Provider(BaseYouTubeProvider):
         return self._normalize_channel_item(items[0])
 
     def _search_channel_alias(self, alias: str) -> Dict[str, Any]:
+        """Resolve a free-text channel name by searching and taking the top channel result."""
         client = self._get_client()
         try:
             response = self._execute_request(
@@ -744,6 +771,7 @@ class YouTubeDataAPIV3Provider(BaseYouTubeProvider):
         return channels[0]
 
     def resolve_channel_identifier(self, channel_identifier: str) -> Dict[str, Any]:
+        """Resolve any supported channel identifier to normalized channel metadata."""
         kind, identifier = _parse_channel_identifier(channel_identifier)
         if kind == "channel_id":
             return self._lookup_channel(channel_id=identifier)
@@ -754,12 +782,13 @@ class YouTubeDataAPIV3Provider(BaseYouTubeProvider):
         return self._search_channel_alias(identifier)
 
     def _lookup_channels_by_ids(self, channel_ids: List[str]) -> List[Dict[str, Any]]:
+        """Fetch channel metadata for many IDs, 50 per request (channels.list)."""
         if not channel_ids:
             return []
         client = self._get_client()
         result: List[Dict[str, Any]] = []
         for offset in range(0, len(channel_ids), 50):
-            batch = channel_ids[offset:offset + 50]
+            batch = channel_ids[offset : offset + 50]
             try:
                 response = self._execute_request(
                     client.channels().list(
@@ -774,12 +803,12 @@ class YouTubeDataAPIV3Provider(BaseYouTubeProvider):
             except Exception as exc:
                 raise self._mapped_api_error(exc, "channels.list") from exc
             result.extend(
-                self._normalize_channel_item(item)
-                for item in response.get("items") or []
+                self._normalize_channel_item(item) for item in response.get("items") or []
             )
         return result
 
     def search_candidate_channels(self, query: str, max_results: int = 10) -> List[Dict[str, Any]]:
+        """Search for channels matching a query and return their normalized metadata."""
         if not isinstance(query, str) or not query.strip():
             raise YouTubeProviderError(
                 "INVALID_QUERY", "Channel search query must not be empty.", recoverable=False
@@ -812,6 +841,7 @@ class YouTubeDataAPIV3Provider(BaseYouTubeProvider):
 
     @staticmethod
     def _normalize_subscription(item: Dict[str, Any]) -> Dict[str, Any]:
+        """Flatten a raw subscriptions.list item into the shared metadata shape."""
         snippet = item.get("snippet") or {}
         resource = snippet.get("resourceId") or {}
         return {
@@ -831,6 +861,7 @@ class YouTubeDataAPIV3Provider(BaseYouTubeProvider):
         }
 
     def get_user_liked_videos(self) -> List[Dict[str, Any]]:
+        """Return the signed-in user's liked videos (requires OAuth, read-only scope)."""
         client = self._get_user_client()
         items = self._list_all(
             client.videos(),
@@ -842,6 +873,7 @@ class YouTubeDataAPIV3Provider(BaseYouTubeProvider):
         return [self._normalize_video_item(item) for item in items]
 
     def get_user_subscriptions(self) -> List[Dict[str, Any]]:
+        """Return the signed-in user's subscriptions (requires OAuth, read-only scope)."""
         client = self._get_user_client()
         items = self._list_all(
             client.subscriptions(),
@@ -853,6 +885,7 @@ class YouTubeDataAPIV3Provider(BaseYouTubeProvider):
         return [self._normalize_subscription(item) for item in items]
 
     def get_user_playlists(self, include_videos: bool = True) -> List[Dict[str, Any]]:
+        """Return the user's playlists, optionally with their videos (requires OAuth)."""
         client = self._get_user_client()
         raw_playlists = self._list_all(
             client.playlists(),
@@ -884,6 +917,7 @@ class YouTubeDataAPIV3Provider(BaseYouTubeProvider):
     def _get_playlist_videos(
         self, client: Any, playlist_id: str
     ) -> tuple[List[Dict[str, Any]], List[str]]:
+        """Return a playlist's videos in order plus the IDs that could not be resolved."""
         playlist_items = self._list_all(
             client.playlistItems(),
             "playlistItems.list",
@@ -902,7 +936,7 @@ class YouTubeDataAPIV3Provider(BaseYouTubeProvider):
                 item_by_id[video_id] = item
         hydrated: Dict[str, Dict[str, Any]] = {}
         for offset in range(0, len(ordered_ids), 50):
-            batch = ordered_ids[offset:offset + 50]
+            batch = ordered_ids[offset : offset + 50]
             response = self._execute_request(
                 client.videos().list(part="snippet,contentDetails", id=",".join(batch)),
                 "videos.list",
@@ -928,12 +962,14 @@ class YouTubeDataAPIV3Provider(BaseYouTubeProvider):
         return videos, unavailable
 
     def _require_write_scope(self) -> Any:
+        """Return a client allowed to write, requiring the write OAuth scope."""
         if self._client is not None:
             return self._client
         client = self._get_user_client(write=True)
         return client
 
     def verify_playlist_contents(self, playlist_id: str) -> List[str]:
+        """Return the video IDs actually present in a playlist, to confirm a write succeeded."""
         if not isinstance(playlist_id, str) or not playlist_id.strip():
             raise ValueError("playlist_id must be a non-empty string.")
         client = self._get_user_client()
@@ -958,15 +994,13 @@ class YouTubeDataAPIV3Provider(BaseYouTubeProvider):
         privacy_status: str = "private",
         selected_videos: Optional[List[Dict[str, Any]]] = None,
     ) -> Dict[str, Any]:
+        """Create a playlist and add videos to it. Call only after the user confirmed the exact proposal."""
         if not isinstance(title, str) or not title.strip():
             raise ValueError("Playlist title must be a non-empty string.")
         if selected_videos is not None:
             if any(not isinstance(item, dict) for item in selected_videos):
                 raise ValueError("selected_videos must contain video metadata objects.")
-            video_ids = [
-                item.get("video_id") or ""
-                for item in selected_videos
-            ]
+            video_ids = [item.get("video_id") or "" for item in selected_videos]
         if video_ids is not None and (
             not isinstance(video_ids, list)
             or any(not isinstance(video_id, str) for video_id in video_ids)
@@ -1077,9 +1111,7 @@ class YouTubeDataAPIV3Provider(BaseYouTubeProvider):
                     },
                 )
                 try:
-                    self._execute_request(
-                        retry_request, "playlistItems.insert", authenticated=True
-                    )
+                    self._execute_request(retry_request, "playlistItems.insert", authenticated=True)
                     added_video_ids.append(video_id)
                 except YouTubeProviderError as retry_exc:
                     if retry_exc.code in {

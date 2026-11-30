@@ -46,9 +46,7 @@ def test_load_saved_credentials_reads_env_and_persists_refreshed_token(
 
     assert loaded is credentials
     assert credentials.refresh_count == 1
-    assert json.loads(token_file.read_text(encoding="utf-8")) == {
-        "fixture": "redacted-placeholder"
-    }
+    assert json.loads(token_file.read_text(encoding="utf-8")) == {"fixture": "redacted-placeholder"}
 
 
 def test_missing_or_revoked_credentials_require_reauthorization(tmp_path: Path):
@@ -103,9 +101,7 @@ def test_local_oauth_flow_uses_desktop_scopes_and_saves_credentials(
         "scopes": list(oauth_auth.OAUTH_SCOPES),
         "port": 0,
     }
-    assert json.loads(token_file.read_text(encoding="utf-8")) == {
-        "fixture": "redacted-placeholder"
-    }
+    assert json.loads(token_file.read_text(encoding="utf-8")) == {"fixture": "redacted-placeholder"}
 
 
 def test_provider_loads_saved_credentials_and_enforces_write_scope(
@@ -118,9 +114,7 @@ def test_provider_loads_saved_credentials_and_enforces_write_scope(
     monkeypatch.setattr(provider_module, "load_saved_credentials", lambda: credentials)
 
     def fake_build(service: str, version: str, *, credentials: Any) -> object:
-        built_clients.append(
-            {"service": service, "version": version, "credentials": credentials}
-        )
+        built_clients.append({"service": service, "version": version, "credentials": credentials})
         return user_client
 
     import googleapiclient.discovery
@@ -165,9 +159,7 @@ def test_server_prompts_local_reauthorization_without_live_api(
         quota_service=QuotaAndCacheService(daily_limit=1000, safety_reserve=100),
     )
 
-    response = asyncio.run(
-        server_module.handle_call_tool("get_recommendations", {})
-    )
+    response = asyncio.run(server_module.handle_call_tool("get_recommendations", {}))
     payload = json.loads(response[0].text)
 
     assert payload["code"] == "AUTH_REQUIRED"
@@ -193,9 +185,7 @@ def test_server_prompts_reauthorization_for_expired_or_revoked_tokens(
         ),
         quota_service=QuotaAndCacheService(daily_limit=1000, safety_reserve=100),
     )
-    response = asyncio.run(
-        server_module.handle_call_tool("get_recommendations", {})
-    )
+    response = asyncio.run(server_module.handle_call_tool("get_recommendations", {}))
     payload = json.loads(response[0].text)
 
     assert payload["status"] == "authorization_required"
@@ -206,6 +196,7 @@ def test_server_prompts_reauthorization_for_expired_or_revoked_tokens(
 
 
 # --- Step 10: minimum scopes (read-only by default, write only with --write) ------------
+
 
 class _ScopedCredentials:
     """Valid fake OAuth credentials with fixed scopes and identity."""
@@ -337,7 +328,9 @@ def test_running_provider_reloads_newly_authorized_write_token(monkeypatch):
     ["missing", "still_read_only", "other_client", "other_account"],
 )
 def test_failed_reload_keeps_read_only_credentials_usable(monkeypatch, reload_result):
-    read_only = _ScopedCredentials([oauth_auth.READ_SCOPE], client_id="client-1", account="a@example.invalid")
+    read_only = _ScopedCredentials(
+        [oauth_auth.READ_SCOPE], client_id="client-1", account="a@example.invalid"
+    )
     candidates = {
         "still_read_only": _ScopedCredentials([oauth_auth.READ_SCOPE], client_id="client-1"),
         "other_client": _ScopedCredentials([oauth_auth.PLAYLIST_WRITE_SCOPE], client_id="client-2"),

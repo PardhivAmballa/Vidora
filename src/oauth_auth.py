@@ -39,6 +39,7 @@ class OAuthConfigurationError(RuntimeError):
 
 
 def _default_token_path() -> Path:
+    """Return the per-user token location outside the repository (never inside the project)."""
     if os.name == "nt":
         local_app_data = os.getenv("LOCALAPPDATA")
         if local_app_data:
@@ -48,6 +49,7 @@ def _default_token_path() -> Path:
 
 
 def _resolve_token_path(token_path: PathInput = None) -> Path:
+    """Pick the token file: explicit argument, then environment variable, then the default."""
     configured_path = token_path or os.getenv(TOKEN_FILE_ENV)
     if configured_path:
         return Path(configured_path).expanduser()
@@ -55,6 +57,7 @@ def _resolve_token_path(token_path: PathInput = None) -> Path:
 
 
 def _resolve_client_secrets_path(client_secrets_path: PathInput = None) -> Path:
+    """Locate the user's local OAuth client file; fail clearly if it is unset or missing."""
     configured_path = client_secrets_path or os.getenv(CLIENT_SECRETS_ENV)
     if not configured_path:
         raise OAuthConfigurationError(
@@ -69,18 +72,21 @@ def _resolve_client_secrets_path(client_secrets_path: PathInput = None) -> Path:
 
 
 def _read_credentials_file(token_path: Path) -> Any:
+    """Read saved credentials. Google imports stay local so modules load without the libraries."""
     from google.oauth2.credentials import Credentials
 
     return Credentials.from_authorized_user_file(str(token_path))
 
 
 def _installed_app_flow_class() -> Any:
+    """Return the browser-flow class (a separate function so tests can substitute a fake)."""
     from google_auth_oauthlib.flow import InstalledAppFlow
 
     return InstalledAppFlow
 
 
 def _write_credentials(credentials: Any, token_path: Path) -> Path:
+    """Save credentials atomically: write a temp file, restrict it, then replace the target."""
     token_path.parent.mkdir(parents=True, exist_ok=True)
     temporary_path: Optional[Path] = None
     try:
@@ -95,6 +101,7 @@ def _write_credentials(credentials: Any, token_path: Path) -> Path:
         temporary_path = Path(temporary_name)
         with os.fdopen(descriptor, "w", encoding="utf-8") as token_file:
             token_file.write(serialized)
+        # Owner-only permissions on POSIX; Windows relies on the per-user profile folder.
         if os.name == "posix":
             os.chmod(temporary_path, 0o600)
         os.replace(temporary_path, token_path)
@@ -102,6 +109,7 @@ def _write_credentials(credentials: Any, token_path: Path) -> Path:
             os.chmod(token_path, 0o600)
         return token_path
     except Exception:
+        # Clean up the temp file, and hide the original error so no token text is leaked.
         if temporary_path is not None and temporary_path.exists():
             try:
                 temporary_path.unlink()
@@ -117,10 +125,12 @@ def refresh_credentials(
     token_output_path: PathInput = None,
 ) -> Any:
     """Refresh expired credentials and optionally persist the updated token."""
+    # Already valid: no network call needed.
     is_expired = bool(getattr(credentials, "expired", False))
     is_valid = bool(getattr(credentials, "valid", True))
     if is_valid and not is_expired:
         return credentials
+    # Without a refresh token the user must authorize again.
     if not getattr(credentials, "refresh_token", None):
         raise OAuthReauthRequiredError(REAUTH_REQUIRED_MESSAGE)
 
@@ -131,11 +141,13 @@ def refresh_credentials(
     except Exception:
         raise OAuthReauthRequiredError(REAUTH_REQUIRED_MESSAGE) from None
 
+    # A refresh that still leaves the credentials unusable counts as a failure.
     if bool(getattr(credentials, "expired", False)) or not bool(
         getattr(credentials, "valid", True)
     ):
         raise OAuthReauthRequiredError(REAUTH_REQUIRED_MESSAGE)
 
+    # Persist the refreshed token so the next run does not refresh again.
     if token_output_path is not None:
         _write_credentials(credentials, _resolve_token_path(token_output_path))
     return credentials
@@ -181,6 +193,7 @@ def run_local_oauth_flow(
 
 
 def main(argv: Optional[List[str]] = None) -> int:
+    """Command-line entry point for `python -m src.oauth_auth --authorize [--write]`."""
     parser = argparse.ArgumentParser(description="Authorize Vidora with YouTube OAuth.")
     parser.add_argument(
         "--authorize",

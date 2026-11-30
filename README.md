@@ -587,7 +587,9 @@ The server validates:
 - Proposal expiration.
 - Proposal integrity using SHA-256.
 - Confirmation state.
-- Original constraints.
+- Original constraints (`topic`, durations and `language`, if resent, must match the stored proposal).
+
+Confirmation is a second call with `proposal_id` and `confirmed=true`. Resending the proposal object is optional; if sent, it must match the stored digest exactly. The playlist is created from the server's stored copy of the reviewed proposal, and `language` accepts a BCP-47 code (for example `en-US`) or a supported name (for example `English`).
 
 Only after these checks does it invoke the playlist-writing workflow.
 

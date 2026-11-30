@@ -43,11 +43,7 @@ class SecretRedactor:
     @classmethod
     def from_environment(cls, environ: Mapping[str, str]) -> "SecretRedactor":
         """Collect values from environment variables with sensitive names."""
-        return cls(
-            value
-            for name, value in environ.items()
-            if SENSITIVE_NAME_PATTERN.search(name)
-        )
+        return cls(value for name, value in environ.items() if SENSITIVE_NAME_PATTERN.search(name))
 
     def text(self, value: Any) -> str:
         """Remove credentials, bearer tokens, and email addresses from text."""
@@ -73,9 +69,7 @@ class SecretRedactor:
         if isinstance(value, dict):
             return {
                 self.text(key): (
-                    "[REDACTED]"
-                    if SENSITIVE_NAME_PATTERN.search(str(key))
-                    else self.value(item)
+                    "[REDACTED]" if SENSITIVE_NAME_PATTERN.search(str(key)) else self.value(item)
                 )
                 for key, item in value.items()
             }
@@ -92,9 +86,7 @@ def resolve_output_path(output: Optional[str], root: Path, timestamp: str) -> Pa
     """Choose a report filename and prevent writing it outside the logs directory."""
     logs_dir = (root / "logs").resolve()
     candidate = (
-        Path(output).expanduser()
-        if output
-        else Path("logs") / f"evaluator_demo_{timestamp}.json"
+        Path(output).expanduser() if output else Path("logs") / f"evaluator_demo_{timestamp}.json"
     )
     if not candidate.is_absolute():
         candidate = root / candidate
@@ -104,7 +96,9 @@ def resolve_output_path(output: Optional[str], root: Path, timestamp: str) -> Pa
     try:
         resolved.relative_to(logs_dir)
     except ValueError as exc:
-        raise ValueError("The report output path must be inside the repository logs/ directory.") from exc
+        raise ValueError(
+            "The report output path must be inside the repository logs/ directory."
+        ) from exc
     return resolved
 
 
@@ -294,7 +288,9 @@ class DemoRunner:
             check: Dict[str, Any] = {
                 "name": effective_name,
                 "tool": tool_name,
-                "functional_requirement": fr_mapping.get(effective_name, fr_mapping.get(tool_name, "N/A")),
+                "functional_requirement": fr_mapping.get(
+                    effective_name, fr_mapping.get(tool_name, "N/A")
+                ),
                 "input": arguments,
                 "started_at_utc": started,
                 "finished_at_utc": datetime.now(timezone.utc).isoformat(),
@@ -331,9 +327,7 @@ class DemoRunner:
             elif tool_name == "analyse_library":
                 analysis = payload.get("analysis") or {}
                 check["output"] = {
-                    "collection_availability": payload.get(
-                        "collection_availability", {}
-                    ),
+                    "collection_availability": payload.get("collection_availability", {}),
                     "collection_errors": payload.get("collection_errors", {}),
                     "watch_history_used": analysis.get("watch_history_used", False),
                     "summary": payload.get("summary", {}),
@@ -347,19 +341,11 @@ class DemoRunner:
                     "proposal_id": "[omitted]",
                     "proposal": {
                         "topic": proposal.get("topic", ""),
-                        "total_duration_minutes": proposal.get(
-                            "total_duration_minutes"
-                        ),
-                        "max_video_length_minutes": proposal.get(
-                            "max_video_length_minutes"
-                        ),
+                        "total_duration_minutes": proposal.get("total_duration_minutes"),
+                        "max_video_length_minutes": proposal.get("max_video_length_minutes"),
                         "language": proposal.get("language"),
-                        "selected_duration_minutes": proposal.get(
-                            "selected_duration_minutes"
-                        ),
-                        "selected_duration_seconds": proposal.get(
-                            "selected_duration_seconds"
-                        ),
+                        "selected_duration_minutes": proposal.get("selected_duration_minutes"),
+                        "selected_duration_seconds": proposal.get("selected_duration_seconds"),
                         "selected_videos": [
                             self._video_summary(item)
                             for item in proposal.get("selected_videos", [])[:5]
@@ -462,8 +448,7 @@ class DemoRunner:
                     "watch_history_used": payload.get("watch_history_used", False),
                     "summary": payload.get("summary", {}),
                     "recommendations": [
-                        self._video_summary(item)
-                        for item in payload.get("recommendations", [])[:3]
+                        self._video_summary(item) for item in payload.get("recommendations", [])[:3]
                     ],
                 }
             return self._record(check)
@@ -563,7 +548,12 @@ class DemoRunner:
                     "YouTube search results; the proposal is unconfirmed and no playlist write is attempted."
                 ),
             }
-            if preview_check["status"] in {"error", "authorization_required", "quota_exceeded", "channel_required"}:
+            if preview_check["status"] in {
+                "error",
+                "authorization_required",
+                "quota_exceeded",
+                "channel_required",
+            }:
                 preview_check["error_code"] = raw_proposal_payload.get("code")
                 preview_check["error_message"] = raw_proposal_payload.get("message")
             self._record(preview_check)
@@ -630,7 +620,12 @@ class DemoRunner:
                         "finished_at_utc": datetime.now(timezone.utc).isoformat(),
                         "status": conf_status,
                     }
-                    if conf_status in {"error", "authorization_required", "quota_exceeded", "channel_required"}:
+                    if conf_status in {
+                        "error",
+                        "authorization_required",
+                        "quota_exceeded",
+                        "channel_required",
+                    }:
                         conf_check["error_code"] = conf_payload.get("code")
                         conf_check["error_message"] = conf_payload.get("message")
                     else:
@@ -821,10 +816,11 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
 
     failing_statuses = {"failed", "error", "authorization_required", "quota_exceeded"}
     # Return a failure code when a selected check did not complete successfully.
-    return 1 if any(
-        check.get("status") in failing_statuses
-        for check in safe_report.get("checks", [])
-    ) else 0
+    return (
+        1
+        if any(check.get("status") in failing_statuses for check in safe_report.get("checks", []))
+        else 0
+    )
 
 
 if __name__ == "__main__":

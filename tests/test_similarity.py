@@ -74,7 +74,7 @@ def test_rank_handles_stop_word_only_metadata_without_crashing():
 
 
 def test_rank_handles_emoji_punctuation_and_single_letter_metadata():
-    source = {"video_id": "src", "title": "\U0001F525\U0001F525 !!!"}
+    source = {"video_id": "src", "title": "\U0001f525\U0001f525 !!!"}
     candidates = [
         {"video_id": "c1", "title": "A"},
         {"video_id": "c2", "title": "?", "channel_title": "\u2728"},

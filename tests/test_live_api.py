@@ -47,6 +47,7 @@ class ForbiddenLiveAccess(AssertionError):
 
 # --- safety helpers ---------------------------------------------------------------------
 
+
 def _redact(text: str) -> str:
     """Remove the API key from any text before it can reach pytest output."""
     secret = os.environ.get("YOUTUBE_API_KEY", "")
@@ -97,8 +98,9 @@ def call_tool(tool: str, arguments: Dict[str, Any]) -> Dict[str, Any]:
     return json.loads(response[0].text)
 
 
-def provider_call(services: SimpleNamespace, operation: str, cost: int,
-                  func: Callable[[], Dict[str, Any]]) -> Tuple[Dict[str, Any] | None, str | None]:
+def provider_call(
+    services: SimpleNamespace, operation: str, cost: int, func: Callable[[], Dict[str, Any]]
+) -> Tuple[Dict[str, Any] | None, str | None]:
     """Reserve quota first (budget enforced before the request), then call the provider."""
     services.quota.reserve_usage(operation, cost)
     try:
@@ -108,6 +110,7 @@ def provider_call(services: SimpleNamespace, operation: str, cost: int,
 
 
 # --- live scenarios (L1-L6) -------------------------------------------------------------
+
 
 @pytest.fixture(scope="module")
 def live_services() -> Iterator[SimpleNamespace]:
@@ -123,7 +126,9 @@ def live_services() -> Iterator[SimpleNamespace]:
 @live
 def test_live_l1_credential_and_metadata_normalization(live_services):
     metadata, error = provider_call(
-        live_services, "live_l1_videos.list", 1,
+        live_services,
+        "live_l1_videos.list",
+        1,
         lambda: live_services.provider.get_video_metadata(SEED_VIDEO_ID),
     )
     assert error is None, f"Live credential check failed: {error}"
@@ -156,7 +161,9 @@ def test_live_l2_similar_videos(live_services):
 @live
 def test_live_l3_similar_channels(live_services):
     data = call_tool("get_similar_channels", {"channel_id": SEED_CHANNEL_HANDLE, "top_k": 3})
-    assert "code" not in data, f"Channel lookup returned an error: {data.get('code')}: {data.get('message')}"
+    assert "code" not in data, (
+        f"Channel lookup returned an error: {data.get('code')}: {data.get('message')}"
+    )
     source = data["source_channel_id"]
     assert CHANNEL_ID_RE.match(source)
     channels = data["similar_channels"]
@@ -169,7 +176,9 @@ def test_live_l3_similar_channels(live_services):
 @live
 def test_live_l4_nonexistent_video_maps_to_not_found(live_services):
     metadata, error = provider_call(
-        live_services, "live_l4_videos.list", 1,
+        live_services,
+        "live_l4_videos.list",
+        1,
         lambda: live_services.provider.get_video_metadata(NONEXISTENT_VIDEO_ID),
     )
     assert metadata is None
@@ -213,6 +222,7 @@ def test_live_l6_actual_units_stay_within_cap(live_services):
 
 
 # --- always-on offline checks of the safety guards ---------------------------------------
+
 
 class _CountingClient:
     """Fake YouTube client that records requests and can fail with a key-bearing message."""

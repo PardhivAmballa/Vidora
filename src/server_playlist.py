@@ -60,6 +60,7 @@ def _proposal_digest(proposal: Dict[str, Any]) -> str:
     canonical = json.dumps(proposal, sort_keys=True, separators=(",", ":"))
     return hashlib.sha256(canonical.encode("utf-8")).hexdigest()
 
+
 def handle_tool(name: str, arguments: Dict[str, Any], requester: object) -> list[types.TextContent]:
     """Create a playlist proposal or confirm its reviewed contents."""
     _provider = _state._provider
@@ -90,9 +91,13 @@ def handle_tool(name: str, arguments: Dict[str, Any], requester: object) -> list
 
         total_duration = arguments.get("total_duration_minutes")
         if (total_duration is not None or not is_confirmation) and (
-            isinstance(total_duration, bool) or not isinstance(total_duration, int) or total_duration <= 0
+            isinstance(total_duration, bool)
+            or not isinstance(total_duration, int)
+            or total_duration <= 0
         ):
-            raise ValueError("Invalid parameter: total_duration_minutes must be a positive integer.")
+            raise ValueError(
+                "Invalid parameter: total_duration_minutes must be a positive integer."
+            )
 
         max_video_len = arguments.get("max_video_length_minutes")
         if max_video_len is not None and (
@@ -100,7 +105,9 @@ def handle_tool(name: str, arguments: Dict[str, Any], requester: object) -> list
             or not isinstance(max_video_len, int)
             or max_video_len <= 0
         ):
-            raise ValueError("Invalid parameter: max_video_length_minutes must be a positive integer.")
+            raise ValueError(
+                "Invalid parameter: max_video_length_minutes must be a positive integer."
+            )
         language = arguments.get("language")
         if language is not None:
             # Normalize once, before any quota or API use; later steps compare this code.
@@ -126,9 +133,13 @@ def handle_tool(name: str, arguments: Dict[str, Any], requester: object) -> list
                     raise ValueError("Confirmation rejected: missing or unrecognized proposal_id.")
                 if now >= entry["expires_at"]:
                     del _pending_proposals[proposal_id]
-                    raise ValueError("Confirmation rejected: proposal has expired; create a new proposal.")
+                    raise ValueError(
+                        "Confirmation rejected: proposal has expired; create a new proposal."
+                    )
                 if entry.get("consuming"):
-                    raise ValueError("Confirmation rejected: proposal confirmation is already being processed.")
+                    raise ValueError(
+                        "Confirmation rejected: proposal confirmation is already being processed."
+                    )
                 expected_digest = entry["digest"]
                 # The server's stored copy is what gets written; verify it is still the reviewed one.
                 stored_proposal = entry["proposal"]
@@ -139,7 +150,10 @@ def handle_tool(name: str, arguments: Dict[str, Any], requester: object) -> list
                         "generate a new proposal."
                     )
                 # A resubmitted proposal is optional, but if present it must be the exact one.
-                if supplied_proposal is not None and _proposal_digest(supplied_proposal) != expected_digest:
+                if (
+                    supplied_proposal is not None
+                    and _proposal_digest(supplied_proposal) != expected_digest
+                ):
                     raise ValueError(
                         "Confirmation rejected: proposal was modified after review; generate a new proposal."
                     )
@@ -153,10 +167,7 @@ def handle_tool(name: str, arguments: Dict[str, Any], requester: object) -> list
                         max_video_len is not None
                         and stored_proposal.get("max_video_length_minutes") != max_video_len
                     )
-                    or (
-                        language is not None
-                        and stored_proposal.get("language") != language
-                    )
+                    or (language is not None and stored_proposal.get("language") != language)
                 ):
                     raise ValueError(
                         "Confirmation rejected: request constraints do not match the reviewed proposal."
@@ -192,13 +203,9 @@ def handle_tool(name: str, arguments: Dict[str, Any], requester: object) -> list
                         )
                     selected_videos.append(selected_video)
                     video_ids.append(video_id)
-                estimated_write_cost = (
-                    PLAYLIST_WRITE_COST_ESTIMATE
-                    + len(selected_videos)
-                    * (
-                        2 * YOUTUBE_API_METHOD_COSTS["playlistItems.insert"]
-                        + 2 * YOUTUBE_API_METHOD_COSTS["playlistItems.list"]
-                    )
+                estimated_write_cost = PLAYLIST_WRITE_COST_ESTIMATE + len(selected_videos) * (
+                    2 * YOUTUBE_API_METHOD_COSTS["playlistItems.insert"]
+                    + 2 * YOUTUBE_API_METHOD_COSTS["playlistItems.list"]
                 )
                 _quota_service.reserve_usage(
                     "create_playlist_and_add_videos",
@@ -238,7 +245,9 @@ def handle_tool(name: str, arguments: Dict[str, Any], requester: object) -> list
                 elif exc.code == "QUOTA_EXCEEDED":
                     status = "quota_exceeded"
                 else:
-                    status = "uncertain" if exc.code in {"TIMEOUT", "YOUTUBE_API_ERROR"} else "error"
+                    status = (
+                        "uncertain" if exc.code in {"TIMEOUT", "YOUTUBE_API_ERROR"} else "error"
+                    )
                 return _text_result(
                     {
                         "status": status,
@@ -269,7 +278,8 @@ def handle_tool(name: str, arguments: Dict[str, Any], requester: object) -> list
                     "playlist_id": playlist_id,
                     "playlist_url": (
                         f"https://www.youtube.com/playlist?list={playlist_id}"
-                        if playlist_id else None
+                        if playlist_id
+                        else None
                     ),
                     "added_video_ids": added_video_ids,
                     "failed_videos": failed_videos,
@@ -330,27 +340,22 @@ def handle_tool(name: str, arguments: Dict[str, Any], requester: object) -> list
                     unmet_notes.append("Excluded a candidate with no video ID.")
                     continue
                 if not re.fullmatch(r"[A-Za-z0-9_-]{11}", video_id):
-                    unmet_notes.append(
-                        "Excluded a candidate with an invalid YouTube video ID."
-                    )
+                    unmet_notes.append("Excluded a candidate with an invalid YouTube video ID.")
                     continue
                 if video_id in seen_video_ids:
                     unmet_notes.append(f"Excluded duplicate candidate {video_id}.")
                     continue
                 seen_video_ids.add(video_id)
 
-                needs_hydration = (
-                    _video_duration_minutes(candidate) is None
-                    or (
-                        language is not None
-                        and not (
-                            candidate.get("default_language")
-                            or candidate.get("default_audio_language")
-                            or candidate.get("defaultLanguage")
-                            or candidate.get("defaultAudioLanguage")
-                        )
-                        # Fetch authoritative duration/language fields before applying limits.
+                needs_hydration = _video_duration_minutes(candidate) is None or (
+                    language is not None
+                    and not (
+                        candidate.get("default_language")
+                        or candidate.get("default_audio_language")
+                        or candidate.get("defaultLanguage")
+                        or candidate.get("defaultAudioLanguage")
                     )
+                    # Fetch authoritative duration/language fields before applying limits.
                 )
                 if needs_hydration:
                     requests_before = _state._requests_sent()
@@ -449,9 +454,7 @@ def handle_tool(name: str, arguments: Dict[str, Any], requester: object) -> list
                     continue
                 candidate["duration_minutes"] = round(dur_mins, 2)
                 candidate["duration_seconds"] = int(round(dur_mins * 60))
-                candidate["duration_formatted"] = _format_duration(
-                    candidate["duration_seconds"]
-                )
+                candidate["duration_formatted"] = _format_duration(candidate["duration_seconds"])
                 candidate["rank"] = len(selected) + 1
                 candidate["selection_reason"] = (
                     "Matched the requested topic and passed the confirmed duration and language constraints."

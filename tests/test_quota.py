@@ -197,9 +197,7 @@ def test_sqlite_refunds_survive_reopen_and_count_in_daily_usage(tmp_path, monkey
     reopened.close()
 
     conn = sqlite3.connect(db_file)
-    rows = conn.execute(
-        "SELECT operation, actual_cost FROM quota_ledger ORDER BY id"
-    ).fetchall()
+    rows = conn.execute("SELECT operation, actual_cost FROM quota_ledger ORDER BY id").fetchall()
     conn.close()
     assert rows == [
         ("get_similar_videos", 106),

@@ -1,19 +1,41 @@
 # Second Brain Index (PARA)
 
-Welcome to the YouTube MCP Server knowledge base.
+Welcome to the Vidora (YouTube MCP Server) knowledge base.
 
 ## PARA Structure
-- `inbox/` - Unsorted incoming research and raw notes
+- `inbox.md` - Unsorted incoming research and raw notes (triage with the `brain-refine` skill)
 - `projects/` - Active project deadlines, sprints, and task breakdowns
-- `areas/` - Ongoing responsibilities and maintenance guidelines
+- `areas/` - Ongoing responsibilities and maintenance guidelines (not yet populated)
 - `resources/` - Reference material, API docs, and research notes
-- `archive/` - Inactive or completed project references
+- `archive/` - Inactive or completed project references (not yet populated)
 
 ## Quick Links
 - [[log|Activity Log]]
+- [[inbox|Inbox]]
+
+## Projects
+- [[stage-2-design-tracking|Stage 2 Design Tracking]] - FR-1 to FR-5 design tasks and validation focus
+
+## Resources
+
+### Architecture and protocol
 - [[mcp-protocol-architecture|MCP Protocol Architecture]]
-- [[youtube-api-quotas|YouTube Data API v3 Quota Economics]]
-- [[sqlite-fixture-caching|SQLite Fixture and Cache Design]]
-- [[prompt-injection-defense|Prompt Injection Defense]]
-- [[playlist-constraint-algorithm|Playlist Constraint Algorithm]]
 - [[adr-governance-workflow|ADR Governance Workflow]]
+- [[para-knowledge-management|PARA Knowledge Management]]
+- [[github-actions-ci-setup|GitHub Actions CI Setup]]
+
+### YouTube API, quota, and caching
+- [[youtube-api-quotas|YouTube Data API v3 Quota Economics]]
+- [[quota-concurrency-and-budgeting|Quota Concurrency and Budgeting]]
+- [[sqlite-fixture-caching|SQLite Fixture and Cache Design]]
+- [[sqlite-cache-freshness-and-privacy|SQLite Cache Freshness and Privacy]]
+- [[oauth2-token-lifecycle|OAuth2 Token Lifecycle]]
+
+### Similarity and playlists
+- [[cosine-similarity-tfidf|Cosine Similarity and TF-IDF]]
+- [[metadata-tfidf-similarity-and-constraints|Metadata TF-IDF Similarity and Constraints]]
+- [[playlist-constraint-algorithm|Playlist Constraint Algorithm]]
+- [[playlist-confirmation-and-idempotency|Playlist Confirmation and Idempotency]]
+
+### Security
+- [[prompt-injection-defense|Prompt Injection Defense]]

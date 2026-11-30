@@ -17,11 +17,14 @@ from typing import Any, Dict, List, Optional
 from mcp.server.stdio import stdio_server
 import mcp.types as types
 
+# Prefer the newer low-level Server location; fall back for older MCP SDK versions.
 try:
     from mcp.server.lowlevel import Server  # type: ignore
 except ImportError:
     from mcp.server import Server  # type: ignore
 
+# Several imports below look unused here. They are kept on purpose: existing tests and callers
+# patch these names on `src.server`, and `_ServerModule` forwards the patch to the real modules.
 from src.env_file import PROJECT_ENV_FILE, load_env_file
 from src.provider import BaseYouTubeProvider, YouTubeDataAPIV3Provider, YouTubeProviderError
 from src.quota import (
@@ -41,6 +44,8 @@ from src.server_state import _requester_from_context, configure_services
 logger = _server_state.logger
 
 
+# Names whose real home is `src.server_state`. Reading or writing them on `src.server`
+# is forwarded there, so the split modules always see one shared copy of the state.
 _STATE_EXPORTS = {
     "logger",
     "_provider",
@@ -68,6 +73,8 @@ _STATE_EXPORTS = {
     "configure_services",
 }
 
+# Maps a name patched on `src.server` to the handler modules that also use it, so a test
+# patch (for example a fake provider) reaches every module that imported the name.
 _PATCH_TARGETS = {
     "BaseYouTubeProvider": ("src.server_state",),
     "YouTubeDataAPIV3Provider": ("src.server_state",),
@@ -99,6 +106,7 @@ class _ServerModule(type(sys)):
     """Keep legacy server attributes connected to the shared state module."""
 
     def __getattribute__(self, name: str) -> Any:
+        # Reads of shared state always return the live value from `server_state`.
         if name in _STATE_EXPORTS:
             return getattr(_server_state, name)
         if name == "_proposal_digest":
@@ -108,6 +116,7 @@ class _ServerModule(type(sys)):
         return super().__getattribute__(name)
 
     def __setattr__(self, name: str, value: Any) -> None:
+        # Writes go to server_state first, then to every handler module that holds a copy.
         if name in _STATE_EXPORTS:
             setattr(_server_state, name, value)
         if name == "_proposal_digest":
@@ -124,6 +133,7 @@ class _ServerModule(type(sys)):
         return sorted(set(super().__dir__()) | _STATE_EXPORTS)
 
 
+# Swap in the forwarding module class, then copy the current shared state onto this module.
 sys.modules[__name__].__class__ = _ServerModule
 globals().update({name: getattr(_server_state, name) for name in _STATE_EXPORTS})
 
@@ -138,7 +148,10 @@ async def handle_list_tools(*_args: Any, **_kwargs: Any) -> list[types.Tool]:
                 "type": "object",
                 "properties": {
                     "video_id": {"type": "string", "description": "YouTube video ID or URL"},
-                    "top_k": {"type": "integer", "description": "Maximum number of ranked similar videos"},
+                    "top_k": {
+                        "type": "integer",
+                        "description": "Maximum number of ranked similar videos",
+                    },
                 },
                 "required": ["video_id"],
             },
@@ -149,8 +162,14 @@ async def handle_list_tools(*_args: Any, **_kwargs: Any) -> list[types.Tool]:
             input_schema={
                 "type": "object",
                 "properties": {
-                    "channel_id": {"type": "string", "description": "YouTube channel URL, @handle, or ID"},
-                    "top_k": {"type": "integer", "description": "Maximum number of similar channels"},
+                    "channel_id": {
+                        "type": "string",
+                        "description": "YouTube channel URL, @handle, or ID",
+                    },
+                    "top_k": {
+                        "type": "integer",
+                        "description": "Maximum number of similar channels",
+                    },
                 },
                 "required": ["channel_id"],
             },
@@ -161,7 +180,10 @@ async def handle_list_tools(*_args: Any, **_kwargs: Any) -> list[types.Tool]:
             input_schema={
                 "type": "object",
                 "properties": {
-                    "top_k": {"type": "integer", "description": "Maximum number of recommendations"},
+                    "top_k": {
+                        "type": "integer",
+                        "description": "Maximum number of recommendations",
+                    },
                 },
             },
         ),
@@ -214,7 +236,10 @@ async def handle_list_tools(*_args: Any, **_kwargs: Any) -> list[types.Tool]:
                             "confirming, and then it must match the proposal."
                         ),
                     },
-                    "max_video_length_minutes": {"type": "integer", "description": "Maximum length per video"},
+                    "max_video_length_minutes": {
+                        "type": "integer",
+                        "description": "Maximum length per video",
+                    },
                     "language": {
                         "type": "string",
                         "description": (
@@ -346,8 +371,10 @@ async def handle_call_tool(
     assert _provider is not None
     assert _quota_service is not None
     provider = _provider
+    # The MCP session identity scopes snapshots and proposals; default to the local requester.
     requester = _kwargs.get("_requester", _LOCAL_REQUESTER)
 
+    # Route each tool to the module that owns it: discovery, library analysis, or playlists.
     if name == "get_similar_videos":
         return _handle_discovery_tool(name, arguments)
     if name == "get_similar_channels":
@@ -369,8 +396,10 @@ async def _sdk_list_tools(*args: Any, **kwargs: Any) -> Any:
     tools = await handle_list_tools(*args, **kwargs)
     return types.ListToolsResult(tools=tools)
 
+
 async def _sdk_call_tool(*args: Any, **kwargs: Any) -> Any:
     """Adapt SDK callback arguments and preserve the caller's session identity."""
+    # The SDK may pass arguments positionally or by keyword depending on its version.
     context = args[0] if args else kwargs.get("context")
     if len(args) >= 2:
         params = args[1]
@@ -392,10 +421,12 @@ async def _sdk_call_tool(*args: Any, **kwargs: Any) -> Any:
     content_blocks.extend(content)
     return types.CallToolResult(content=content_blocks)
 
+
 async def _sdk_list_resources(*args: Any, **kwargs: Any) -> Any:
     """Adapt the direct resource listing to the MCP SDK result model."""
     resources = await handle_list_resources(*args, **kwargs)
     return types.ListResourcesResult(resources=resources)
+
 
 async def _sdk_read_resource(*args: Any, **kwargs: Any) -> Any:
     """Adapt SDK resource requests and pass through the caller's session."""
@@ -408,14 +439,14 @@ async def _sdk_read_resource(*args: Any, **kwargs: Any) -> Any:
         uri,
         _requester=_requester_from_context(context),
     )
-    resource_contents: list[
-        types.TextResourceContents | types.BlobResourceContents
-    ] = []
+    resource_contents: list[types.TextResourceContents | types.BlobResourceContents] = []
     resource_contents.extend(contents)
     return types.ReadResourceResult(contents=resource_contents)
 
+
 def build_server() -> Server:
     """Create and configure the MCP Server instance across SDK v1/v2 APIs."""
+    # SDK v2 accepts handlers in the constructor; v1 registers them with decorators afterwards.
     try:
         constructor_parameters = inspect.signature(Server).parameters
     except (TypeError, ValueError):
@@ -463,6 +494,7 @@ async def main() -> None:
             write_stream,
             server_instance.create_initialization_options(),
         )
+
 
 def run_from_command_line() -> None:
     """Load the project's local .env (without overriding set variables), then serve over stdio."""
