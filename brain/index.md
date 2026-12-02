@@ -15,6 +15,9 @@ Welcome to the Vidora (YouTube MCP Server) knowledge base.
 
 ## Projects
 - [[stage-2-design-tracking|Stage 2 Design Tracking]] - FR-1 to FR-5 design tasks and validation focus
+- [[stage-2-review|Stage 2 Review]] - design outcomes, problems and lessons
+- [[stage-3-review|Stage 3 Review]] - test and CI results, defects and lessons
+- [[stage-4-review-demo-plan|Stage 4 Review and Demo Plan]] - live demo script, requirement walk-through and release steps
 
 ## Resources
 

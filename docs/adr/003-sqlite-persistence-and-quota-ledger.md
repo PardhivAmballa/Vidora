@@ -4,7 +4,7 @@
 Accepted
 
 ## Context
-Vidora operates under daily quota limits and benefits from optional local caching and quota accounting. As analyzed in [[sqlite-fixture-caching]] and [[youtube-api-quotas]], the system needs pre-flight budget enforcement, thread-safe tracking, and optional SQLite storage without making SQLite mandatory for basic operation.
+Vidora operates under daily quota limits and benefits from optional local caching and quota accounting. As analyzed in [[sqlite-fixture-caching]], [[youtube-api-quotas]] and [[quota-concurrency-and-budgeting]], the system needs pre-flight budget enforcement, thread-safe tracking, and optional SQLite storage without making SQLite mandatory for basic operation.
 
 ## Decision
 1. **Optional SQLite Backend:** Implement `QuotaAndCacheService` in `src/quota.py` with optional SQLite backing for `quota_ledger` and `metadata_cache`, allowing in-memory/stateless operation when no database path is provided.
