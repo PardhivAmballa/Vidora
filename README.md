@@ -163,7 +163,9 @@ Vidora/
 ├── docs/
 │   ├── architecture.md
 │   ├── srs.md
-│   ├── traceability-matrix.md
+│   ├── testing.md
+│   ├── defects.md
+│   ├── traceability.md
 │   │
 │   └── adr/
 │       ├── 001-mcp-transport-and-server-framework.md
@@ -172,15 +174,16 @@ Vidora/
 │       └── 004-local-tfidf-similarity-and-confirmation-gate.md
 │
 ├── skills/
-│   ├── brain-query/
-│   │   └── SKILL.md
-│   ├── brain-refine/
-│   │   └── SKILL.md
-│   ├── video-to-playlist/
-│   │   └── SKILL.md
+│   ├── brain/
+│   │   ├── brain-ingest/
+│   │   │   └── SKILL.md
+│   │   ├── brain-query/
+│   │   │   └── SKILL.md
+│   │   └── brain-refine/
+│   │       └── SKILL.md
 │   ├── local-check/
 │   │   └── SKILL.md
-│   └── brain-ingest/
+│   └── video-to-playlist/
 │       └── SKILL.md
 │
 ├── brain/
@@ -246,7 +249,7 @@ The project follows a modular team structure in which every member contributes t
 |---|---|
 | Backend & Runner | `src/server.py`, `src/demo_runner.py` |
 | Architecture & ADR | System Component Diagram in `docs/architecture.md`; ADR-001 |
-| Agent Skills | `skills/brain-query/SKILL.md` |
+| Agent Skills | `skills/brain/brain-query/SKILL.md` |
 | Testing | `tests/test_server.py`, `tests/test_demo_runner.py` |
 | Repository & Documentation | `README.md`, `AGENTS.md`, `run_vidora_demo.cmd` |
 
@@ -260,7 +263,7 @@ The project follows a modular team structure in which every member contributes t
 |---|---|
 | Backend | `src/provider.py`, `src/oauth_auth.py`, `src/analytics.py` |
 | Architecture & ADR | API Sequence Diagram in `docs/architecture.md`; ADR-002 |
-| Agent Skills | `skills/brain-refine/SKILL.md`, `skills/video-to-playlist/SKILL.md` |
+| Agent Skills | `skills/brain/brain-refine/SKILL.md`, `skills/video-to-playlist/SKILL.md` |
 | Testing | `tests/test_provider.py`, `tests/test_provider_extended.py`, `tests/test_oauth_auth.py`, `tests/test_analytics.py` |
 
 **Primary responsibility:** Official YouTube API integration, provider abstraction, OAuth authentication, and collection analytics.
@@ -286,7 +289,7 @@ The project follows a modular team structure in which every member contributes t
 |---|---|
 | Backend | `src/similarity.py` |
 | Architecture & ADR | Playlist Creation and Confirmation State Diagram in `docs/architecture.md`; ADR-004 |
-| Agent Skills | `skills/local-check/SKILL.md`, `skills/brain-ingest/SKILL.md` |
+| Agent Skills | `skills/local-check/SKILL.md`, `skills/brain/brain-ingest/SKILL.md` |
 | Second Brain | Similarity, playlist constraints, security, and engineering research notes |
 | Testing | `tests/test_similarity.py`, `tests/test_security.py`, `tests/test_placeholder.py` |
 
@@ -297,7 +300,9 @@ The project follows a modular team structure in which every member contributes t
 All members contribute to the following shared artefacts:
 
 - `docs/srs.md` — Software Requirements Specification.
-- `docs/traceability-matrix.md` — Requirement-to-test and documentation traceability.
+- `docs/traceability.md` — Requirement-to-test and documentation traceability.
+- `docs/testing.md` — Testing plan, test cases, execution results, and skill evaluation.
+- `docs/defects.md` — Defect log with the regression test for each fix.
 - `docs/architecture.md` — Complete system architecture and design diagrams.
 - `docs/adr/` — Architecture Decision Records.
 - `.github/workflows/ci.yml` — Continuous Integration workflow.
@@ -695,7 +700,7 @@ The CI workflow is defined in:
 The repository also maintains:
 
 ```text
-docs/traceability-matrix.md
+docs/traceability.md
 ```
 
 This connects project requirements with implementation, tests, skills, and research references.
