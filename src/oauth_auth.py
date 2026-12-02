@@ -7,6 +7,11 @@ import sys
 import tempfile
 from typing import Any, List, Optional, Union
 
+from src.env_file import PROJECT_ENV_FILE, load_env_file
+
+# The CLI loads this .env file like the MCP server does; tests point it at a temp file.
+ENV_FILE = PROJECT_ENV_FILE
+
 READ_SCOPE = "https://www.googleapis.com/auth/youtube.readonly"
 PLAYLIST_WRITE_SCOPE = "https://www.googleapis.com/auth/youtube"
 # Minimum scopes: read-only by default; the youtube scope (which also allows reading)
@@ -210,6 +215,9 @@ def main(argv: Optional[List[str]] = None) -> int:
         parser.error("--write must be used together with --authorize.")
     if not args.authorize:
         parser.error("Use --authorize to start the local browser authorization flow.")
+    # Read GOOGLE_OAUTH_* paths from .env (values already set in the shell take precedence),
+    # so the CLI and the MCP server use the same client secrets and token file.
+    load_env_file(ENV_FILE)
     try:
         run_local_oauth_flow(write=args.write)
     except (OAuthConfigurationError, OAuthReauthRequiredError) as exc:

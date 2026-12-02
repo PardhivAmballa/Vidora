@@ -1,7 +1,8 @@
 import asyncio
 import json
+import os
 from pathlib import Path
-from typing import Any, Dict, List
+from typing import Any, Dict, List, Optional
 
 import pytest
 from google.auth.exceptions import RefreshError
@@ -259,8 +260,10 @@ def test_write_authorization_requests_exactly_youtube_scope(tmp_path: Path, monk
     assert captured["scopes"] == ["https://www.googleapis.com/auth/youtube"]
 
 
-def test_cli_authorize_and_write_flags(monkeypatch, capsys):
+def test_cli_authorize_and_write_flags(monkeypatch, capsys, tmp_path):
     calls: List[bool] = []
+    # Keep the test hermetic: never read the developer's real .env file.
+    monkeypatch.setattr(oauth_auth, "ENV_FILE", tmp_path / "absent.env")
     monkeypatch.setattr(oauth_auth, "run_local_oauth_flow", lambda write=False: calls.append(write))
 
     assert oauth_auth.main(["--authorize"]) == 0
@@ -275,6 +278,49 @@ def test_cli_authorize_and_write_flags(monkeypatch, capsys):
         assert usage.value.code == 2
     assert "--write must be used together with --authorize" in capsys.readouterr().err
     assert calls == [False, True]
+
+
+def test_cli_authorize_loads_oauth_paths_from_env_file(monkeypatch, capsys, tmp_path):
+    """Regression for D-05: `python -m src.oauth_auth --authorize` ignored .env settings."""
+    client_file = tmp_path / "client_secret_test.json"
+    token_file = tmp_path / "token.json"
+    env_file = tmp_path / ".env"
+    env_file.write_text(
+        f'{oauth_auth.CLIENT_SECRETS_ENV}="{client_file}"\n'
+        f"{oauth_auth.TOKEN_FILE_ENV}={token_file}\n",
+        encoding="utf-8",
+    )
+    # delenv records the variables as absent so monkeypatch removes them again afterwards.
+    monkeypatch.delenv(oauth_auth.CLIENT_SECRETS_ENV, raising=False)
+    monkeypatch.delenv(oauth_auth.TOKEN_FILE_ENV, raising=False)
+    monkeypatch.setattr(oauth_auth, "ENV_FILE", env_file)
+    seen: List[tuple] = []
+
+    def _record_paths(write: bool = False) -> None:
+        seen.append(
+            (os.environ.get(oauth_auth.CLIENT_SECRETS_ENV), os.environ.get(oauth_auth.TOKEN_FILE_ENV))
+        )
+
+    monkeypatch.setattr(oauth_auth, "run_local_oauth_flow", _record_paths)
+
+    assert oauth_auth.main(["--authorize"]) == 0
+    assert seen == [(str(client_file), str(token_file))]
+
+
+def test_cli_env_file_does_not_override_shell_values(monkeypatch, capsys, tmp_path):
+    env_file = tmp_path / ".env"
+    env_file.write_text(f"{oauth_auth.CLIENT_SECRETS_ENV}=from-dotenv.json\n", encoding="utf-8")
+    monkeypatch.setenv(oauth_auth.CLIENT_SECRETS_ENV, "from-shell.json")
+    monkeypatch.setattr(oauth_auth, "ENV_FILE", env_file)
+    seen: List[Optional[str]] = []
+    monkeypatch.setattr(
+        oauth_auth,
+        "run_local_oauth_flow",
+        lambda write=False: seen.append(os.environ.get(oauth_auth.CLIENT_SECRETS_ENV)),
+    )
+
+    assert oauth_auth.main(["--authorize"]) == 0
+    assert seen == ["from-shell.json"]
 
 
 def test_read_only_token_reads_but_rejects_playlist_writes(monkeypatch):
