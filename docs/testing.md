@@ -121,6 +121,11 @@ The table lists the key test cases per requirement. Each ID points at a real tes
 | TC-50 | §2.5, BR-4 (D-10) | `test_quota.py::test_search_list_daily_call_bucket_is_tracked_separately_from_units`, `::test_default_search_bucket_is_one_hundred_calls_per_day`, `test_server.py::test_search_list_daily_limit_rejects_before_any_api_call` | The separate 100-calls-per-day `search.list` bucket is tracked and enforced before any API call |
 | TC-51 | FR-5.5, NFR-PERF-2 (D-10) | `test_server.py::test_playlist_proposal_reserves_planned_calls_before_first_api_call`, `::test_playlist_proposal_refunds_unused_lookups_after_review` | A proposal reserves the search and all candidate lookups before the first call and refunds unused lookups |
 | TC-52 | §6.1 (D-10) | `test_quota.py::test_sqlite_ledger_records_remaining_budget_and_search_calls_across_restart`, `::test_sqlite_ledger_from_older_schema_is_upgraded_in_place` | Ledger rows store method, cost, time, search calls and remaining budget; older ledgers are upgraded |
+| TC-53 | FR-3.3 (D-11) | `test_server.py::test_recommendations_search_narrows_when_a_query_finds_nothing` | The search narrows from 5 to 2 keywords only when nothing new is found; only sent searches are charged |
+| TC-54 | BR-4 (D-12) | `test_server.py::test_recommendations_without_interests_refund_both_search_reservations` | With no keywords, no search is sent or charged |
+| TC-55 | NFR-SEC-3 (D-13) | `test_provider_extended.py::test_rejected_access_token_is_refreshed_and_request_retried` | A 401 refreshes the token once and retries |
+| TC-56 | BR-1, FR-5 (D-14) | `test_demo_runner.py::test_confirmed_creation_requires_approval_of_the_shown_proposal` | The demo runner writes only after `yes` to the shown proposal |
+| TC-57 | FR-1.6 (D-15) | `test_server.py::test_invalid_video_id_error_names_its_code` | Invalid video ID errors carry `INVALID_VIDEO_ID` |
 
 ### 5.3 Live API (TQ-5)
 
@@ -203,13 +208,15 @@ A real MCP `ClientSession` started `python -m src.server` over stdio with the lo
 
 **`video-to-playlist` skill, live end to end (SK-1, FR-5 write), 2026-12-04.** Through the same kind of MCP client session: metadata-labelled overview of the MIT 6.824 Lecture 1 seed, 5 similar videos (FR-1), then a proposal for "Raft consensus algorithm explained" (45 min total, 20 min per video, English) with 6 videos from 6 channels totalling 44.12 min and 23 excluded candidates with reasons. After the team member explicitly approved that exact `proposal_id`, confirmation returned `completed`, 6 added and 0 failed. A read-only `playlists.list` check confirmed a **private** playlist with 6 items, and replaying the same confirmation was rejected (`Confirmation rejected: missing or unrecognized proposal_id`, NFR-SEC-6). Result: PASS.
 
+Re-run after the D-11 to D-16 fixes (2026-12-04, Windows, Python 3.12.6): offline suite 333 passed, 6 skipped; live suite 10 passed within the 500-unit cap. A live `get_recommendations` call returned 5 recommendations where the previous code returned 0.
+
 ### 6.4 Requirement coverage summary
 
 | Requirement group | Covered by | Status |
 | :--- | :--- | :--- |
 | FR-1 Similar videos | TC-01–06, TC-47, TC-48, TC-L1, TC-L2, TC-L4 | Pass |
 | FR-2 Similar channels | TC-07–10, TC-L3 | Pass |
-| FR-3 Recommendations | TC-11–13, TC-46 | Pass |
+| FR-3 Recommendations | TC-11–13, TC-46, TC-53, TC-54 | Pass |
 | FR-4 Library analysis | TC-14–17, TC-49 | Pass |
 | FR-5 Constrained playlist | TC-18–26, TC-45, TC-51, TC-L5 | Pass |
 | NFR-SAFE / NFR-SEC | TC-27–37, TC-43 | Pass |

@@ -2483,3 +2483,68 @@ def test_playlist_proposal_refunds_unused_lookups_after_review():
     assert provider.requests_sent == 1
     assert status["used_quota"] == 100
     assert status["search_calls_used"] == 1
+
+
+class _NarrowSearchProvider(_QueryCapturingProvider):
+    """Return candidates only for queries of at most `max_terms` words, like a strict search."""
+
+    def __init__(self, max_terms: int) -> None:
+        super().__init__()
+        self.max_terms = max_terms
+
+    def search_candidate_videos(self, query: str, max_results: int = 10) -> List[Dict[str, Any]]:
+        results = super().search_candidate_videos(query, max_results)
+        return results if len(query.split()) <= self.max_terms else []
+
+
+@pytest.mark.parametrize(
+    "max_terms, searches, found",
+    [(5, 1, True), (2, 2, True), (0, 2, False)],
+)
+def test_recommendations_search_narrows_when_a_query_finds_nothing(max_terms, searches, found):
+    """D-11 regression (FR-3.3): mixed interests must not produce an over-long, empty search."""
+    provider = _NarrowSearchProvider(max_terms)
+    quota = QuotaAndCacheService(daily_limit=5000, safety_reserve=100)
+    server_mod.configure_services(provider=provider, quota_service=quota)
+    data = json.loads(asyncio.run(server_mod.handle_call_tool("get_recommendations", {}))[0].text)
+    assert [len(query.split()) for query in provider.queries] == [5, 2][:searches]
+    assert bool(data["recommendations"]) is found
+    if not found:
+        assert "no new videos" in data["summary"]["message"]
+    # Only the searches actually sent stay charged against the search.list bucket.
+    assert quota.get_status()["search_calls_used"] == searches
+
+
+class _EmptyLibraryProvider(_QueryCapturingProvider):
+    def get_user_liked_videos(self) -> List[Dict[str, Any]]:
+        return []
+
+    def get_user_subscriptions(self) -> List[Dict[str, Any]]:
+        return []
+
+    def get_user_playlists(self, include_videos: bool = True) -> List[Dict[str, Any]]:
+        return []
+
+
+def test_recommendations_without_interests_refund_both_search_reservations():
+    """D-12 regression (FR-5.5 ledger accuracy): unsent searches cost neither units nor calls."""
+    provider = _EmptyLibraryProvider()
+    quota = QuotaAndCacheService(daily_limit=5000, safety_reserve=100)
+    server_mod.configure_services(provider=provider, quota_service=quota)
+    asyncio.run(server_mod.handle_call_tool("get_recommendations", {}))
+    status = quota.get_status()
+    assert provider.queries == []
+    assert status["search_calls_used"] == 0
+    assert status["used_quota"] == 3 * server_mod.LIBRARY_READ_ESTIMATE + 5
+
+
+def test_invalid_video_id_error_names_its_code():
+    """FR-1.6: the client sees which input problem occurred."""
+    from src.provider import YouTubeDataAPIV3Provider
+
+    server_mod.configure_services(
+        provider=YouTubeDataAPIV3Provider(api_key="placeholder"),
+        quota_service=QuotaAndCacheService(daily_limit=5000, safety_reserve=100),
+    )
+    with pytest.raises(ValueError, match="INVALID_VIDEO_ID"):
+        asyncio.run(server_mod.handle_call_tool("get_similar_videos", {"video_id": "bad"}))

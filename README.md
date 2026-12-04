@@ -480,7 +480,7 @@ Both use the same underlying demo runner and generate sanitised JSON reports.
 From the repository root:
 
 ```cmd
-cd /d C:\Users\Pardh\SE\Vidora
+cd /d path\to\Vidora
 run_vidora_demo.cmd
 ```
 
@@ -493,7 +493,7 @@ The interactive launcher provides the following options:
 | 3 | Live OAuth, library, recommendation and playlist-preview checks |
 | 4 | Full demo |
 | 5 | Full demo with browser OAuth authorisation |
-| 6 | Confirmed two-step playlist creation |
+| 6 | Two-step playlist creation (asks you to type `yes`) |
 
 **Important:** Option 6 performs a real write operation when the account is authorised. Use it only when you intend to create a playlist in the selected YouTube account.
 
@@ -543,6 +543,8 @@ python -m src.demo_runner --links --oauth-checks --confirm-playlist --output log
 This executes the proposal-and-confirmation workflow and enables actual playlist creation.
 
 It also exercises the session cleanup operation.
+
+The runner prints the proposed videos and creates the playlist only if you type `yes`.
 
 **Warning:** This operation can create a real playlist and modify the authorised YouTube account. Execute it only after reviewing the proposed playlist and explicitly intending to create it.
 
@@ -742,6 +744,8 @@ This connects project requirements with implementation, tests, skills, and resea
 - Public discovery requires a valid YouTube Data API v3 key.
 - Personalised recommendations and library analysis require Google OAuth authorisation.
 - Results depend on metadata available through the official YouTube API.
+- The language filter trusts the uploader's language metadata, so a mislabelled video can pass it.
+- Recommendations search the top five interest keywords, then the top two if nothing new is found.
 - Similarity is calculated from metadata rather than YouTube's internal recommendation algorithm.
 - YouTube API quota limits apply.
 - The API does not expose watch history.

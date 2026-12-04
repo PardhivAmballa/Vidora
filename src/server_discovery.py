@@ -87,7 +87,10 @@ def handle_tool(name: str, arguments: Dict[str, Any]) -> list[types.TextContent]
                 f"{MAX_VIDEO_CANDIDATES}."
             )
 
-        video_id = _provider.extract_video_id(raw_video_id)
+        try:
+            video_id = _provider.extract_video_id(raw_video_id)
+        except YouTubeProviderError as exc:
+            raise ValueError(f"Provider error ({exc.code}): {exc.message}") from exc
         cache_key = f"similar:{video_id}:{top_k}"
         if max_candidates != default_candidates:
             cache_key += f":{max_candidates}"

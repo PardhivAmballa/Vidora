@@ -12,6 +12,10 @@ from src.provider import YouTubeProviderError
 from src.quota import QuotaExceededError, YOUTUBE_API_METHOD_COSTS
 from src.analytics import analyze_user_engagement, build_user_interest_profile
 
+# A search query mixing many unrelated interests can return nothing. Search the top 5
+# interest keywords first, then fall back once to the top 2.
+RECOMMENDATION_QUERY_SIZES = (5, 2)
+
 
 def handle_tool(name: str, arguments: Dict[str, Any], requester: object) -> list[types.TextContent]:
     """Run a recommendation, library analysis, or privacy cleanup request."""
@@ -44,6 +48,7 @@ def handle_tool(name: str, arguments: Dict[str, Any], requester: object) -> list
             raise ValueError(f"Provider error ({exc.code}): {exc.message}") from exc
 
         # Reserve quota for three library reads, one search, and hydrating the top results.
+        # A fallback search, if needed, is reserved separately just before it is sent.
         estimate = (
             3 * LIBRARY_READ_ESTIMATE
             + SEARCH_COST_ESTIMATE
@@ -97,21 +102,40 @@ def handle_tool(name: str, arguments: Dict[str, Any], requester: object) -> list
             playlist_videos,
         )
         recommendations: List[Dict[str, Any]] = []
-        query_terms = profile["interest_keywords"][:10]
-        if not query_terms:
-            # No search is sent, so return the reserved search.list call.
-            _quota_service.release_usage("get_recommendations", 0, search_calls=1)
-        if query_terms:
+        keywords = profile["interest_keywords"]
+        # With few keywords both sizes give the same query, so duplicates are dropped.
+        queries = list(
+            dict.fromkeys(
+                " ".join(keywords[:size]) for size in RECOMMENDATION_QUERY_SIZES if keywords
+            )
+        )
+        if not queries:
+            # No search is sent, so return the reserved units and search.list call.
+            _quota_service.release_usage("get_recommendations", SEARCH_COST_ESTIMATE, search_calls=1)
+        for attempt, query in enumerate(queries):
+            if attempt:
+                try:
+                    _quota_service.reserve_usage(
+                        "get_recommendations", SEARCH_COST_ESTIMATE, search_calls=1
+                    )
+                except QuotaExceededError:
+                    break  # keep the empty result; there is no budget for another search
+            before_search = _state._requests_sent()
             try:
                 candidates = _provider.search_candidate_videos(
-                    query=" ".join(query_terms),
+                    query=query,
                     max_results=max(top_k * 4, 10),
                 )
             except YouTubeProviderError as exc:
-                if exc.code == "AUTH_REQUIRED":
+                if attempt:
                     _state._refund_if_no_request_sent(
-                        "get_recommendations", estimate, requests_before, search_calls=1
+                        "get_recommendations", SEARCH_COST_ESTIMATE, before_search, search_calls=1
                     )
+                if exc.code == "AUTH_REQUIRED":
+                    if not attempt:
+                        _state._refund_if_no_request_sent(
+                            "get_recommendations", estimate, requests_before, search_calls=1
+                        )
                     return _authorization_error_result(exc)
                 if exc.code == "QUOTA_EXCEEDED":
                     raise ValueError(f"Quota check failed: {exc.message}") from exc
@@ -130,7 +154,10 @@ def handle_tool(name: str, arguments: Dict[str, Any], requester: object) -> list
                 candidate_videos=candidates,
                 top_k=top_k,
             )["recommendations"]
-            recommendations = _hydrate_video_results(provider, recommendations)
+            # Stop at the first query that finds something not already in the library.
+            if recommendations:
+                break
+        recommendations = _hydrate_video_results(provider, recommendations)
 
         availability = {
             "liked_videos": (
@@ -170,6 +197,8 @@ def handle_tool(name: str, arguments: Dict[str, Any], requester: object) -> list
                     "message": (
                         "No accessible library collection data was available for recommendations."
                         if not used_collections
+                        else "YouTube search found no new videos for your main interests."
+                        if not returned_count
                         else f"Returned {returned_count} ranked recommendations from authorized collections."
                     ),
                 },

@@ -18,6 +18,12 @@ Stage 3 deliverable. Each defect lists how it was found, the fix and the regress
 | D-08 | Recommendation search query built from alphabetical, not frequent, keywords | High | 2026-12-04 | Fixed | — | `test_interest_keywords_are_ranked_by_frequency_without_noise`, `test_recommendation_search_query_uses_most_frequent_interests` |
 | D-09 | Similar-video ranking omitted category name and candidate tags; candidate count fixed | Medium | 2026-12-04 | Fixed | — | `test_metadata_text_includes_category_name_from_id_or_name`, `test_similar_videos_ranks_candidates_with_batched_tags_and_category`, `test_similar_videos_candidate_pool_is_configurable_and_bounded` |
 | D-10 | `search.list` daily call limit not tracked; proposal lookups reserved after the first call; ledger lacked remaining budget | Medium | 2026-12-04 | Fixed | — | `test_search_list_daily_limit_rejects_before_any_api_call`, `test_playlist_proposal_reserves_planned_calls_before_first_api_call`, `test_sqlite_ledger_records_remaining_budget_and_search_calls_across_restart` |
+| D-11 | Recommendations empty when the user's interests are mixed | High | 2026-12-04 | Fixed | — | `test_recommendations_search_narrows_when_a_query_finds_nothing` |
+| D-12 | Search quota kept when recommendations had no keywords to search | Low | 2026-12-04 | Fixed | — | `test_recommendations_without_interests_refund_both_search_reservations` |
+| D-13 | Rejected OAuth access token was never refreshed by the provider's retry | Low | 2026-12-04 | Fixed | — | `test_rejected_access_token_is_refreshed_and_request_retried` |
+| D-14 | Demo runner `--confirm-playlist` created a playlist without showing it for approval | High | 2026-12-04 | Fixed | — | `test_confirmed_creation_requires_approval_of_the_shown_proposal` |
+| D-15 | `get_similar_videos` dropped the error code for an invalid video ID | Low | 2026-12-04 | Fixed | — | `test_invalid_video_id_error_names_its_code` |
+| D-16 | Demo launcher missing from the repository; secret scan read ignored files | Low | 2026-12-04 | Fixed | — | CI step "Secret scan on tracked files" |
 | N-01 | MCP Inspector shows an error for `prompts/list` | — | 2026-11-29 | Not a defect | — | — |
 
 ## Details
@@ -95,6 +101,39 @@ Stage 3 deliverable. Each defect lists how it was found, the fix and the regress
 - **Cause:** only quota units were tracked; a playlist proposal reserved its candidate lookups one at a time after the search had already run; ledger rows had no remaining-budget column.
 - **Fix:** `QuotaAndCacheService` tracks `search.list` calls per quota day and rejects a request before any call when either limit would be exceeded; the proposal reserves the search plus 50 lookups up front and refunds the lookups it did not send; ledger rows store `search_calls` and `remaining_budget`, and older ledgers are upgraded in place.
 - **Regression tests:** `tests/test_quota.py::test_search_list_daily_call_bucket_is_tracked_separately_from_units`, `::test_sqlite_ledger_records_remaining_budget_and_search_calls_across_restart`, `::test_sqlite_ledger_from_older_schema_is_upgraded_in_place`; `tests/test_server.py::test_search_list_daily_limit_rejects_before_any_api_call`, `::test_playlist_proposal_reserves_planned_calls_before_first_api_call`, `::test_playlist_proposal_refunds_unused_lookups_after_review`.
+
+### D-11: Recommendations empty when the user's interests are mixed
+- **Requirement affected:** FR-3.3.
+- **Found by:** live run on a library spanning unrelated interests: status `completed`, 0 recommendations.
+- **Cause:** the search query joined the top 10 keywords; `search.list` returned no candidates for it, while 5 or 3 keywords returned 20.
+- **Fix:** search the top 5 keywords, then once more with the top 2 if nothing new is found (the second search is reserved just before it is sent); the summary says when nothing was found.
+- **Regression test:** `tests/test_server.py::test_recommendations_search_narrows_when_a_query_finds_nothing`.
+
+### D-12: Search quota kept when there was nothing to search
+- **Requirement affected:** BR-4 (accurate quota ledger).
+- **Fix:** when no interest keywords exist, the 100 reserved units are released along with the `search.list` call.
+- **Regression test:** `tests/test_server.py::test_recommendations_without_interests_refund_both_search_reservations`.
+
+### D-13: Rejected OAuth access token was never refreshed by the provider's retry
+- **Requirement affected:** NFR-SEC-3.
+- **Cause:** the retry assigned the read-only `expired` property of Google credentials and called a missing `authorize` method; the errors were swallowed.
+- **Fix:** `refresh_credentials` accepts `force=True` and the retry uses it.
+- **Regression test:** `tests/test_provider_extended.py::test_rejected_access_token_is_refreshed_and_request_retried`.
+
+### D-14: Demo runner created a playlist without approval of the shown proposal
+- **Requirement affected:** BR-1, FR-5 (explicit confirmation of the exact proposal; `AGENTS.md`).
+- **Cause:** `--confirm-playlist` confirmed the new proposal immediately.
+- **Fix:** the runner prints the proposal and confirms only if the user types `yes`; otherwise the check is recorded as `declined`.
+- **Regression test:** `tests/test_demo_runner.py::test_confirmed_creation_requires_approval_of_the_shown_proposal`.
+
+### D-15: Invalid video ID error lost its code
+- **Requirement affected:** FR-1.6.
+- **Fix:** `get_similar_videos` reports `Provider error (INVALID_VIDEO_ID): …`.
+- **Regression test:** `tests/test_server.py::test_invalid_video_id_error_names_its_code`.
+
+### D-16: Demo launcher missing; secret scan read ignored files
+- **Found by:** project audit.
+- **Fix:** `run_vidora_demo.cmd` recreated and no longer ignored; the CI secret scan reads only files listed by `git ls-files`, so it also runs correctly on a developer machine with local credentials.
 
 ### N-01: MCP Inspector error for `prompts/list` (not a defect)
 - **Observation:** the Inspector's message log shows `ERROR` for `prompts/list` on connect.

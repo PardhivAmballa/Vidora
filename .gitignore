@@ -163,7 +163,6 @@ client_secret*.json
 *token*.json.*
 secrets/
 logs/
-run_vidora_demo.cmd
 
 # Spyder project settings
 .spyderproject

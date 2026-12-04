@@ -425,16 +425,13 @@ class YouTubeDataAPIV3Provider(BaseYouTubeProvider):
                 ):
                     refreshed_auth = True
                     try:
-                        from src.oauth_auth import refresh_credentials, _resolve_token_path
-
-                        setattr(self.oauth_credentials, "expired", True)
+                        # Credentials are refreshed in place, so the request's transport
+                        # picks up the new access token.
                         self.oauth_credentials = refresh_credentials(
                             self.oauth_credentials,
                             token_output_path=_resolve_token_path(),
+                            force=True,
                         )
-                        http = getattr(request, "http", None)
-                        if http is not None:
-                            self.oauth_credentials.authorize(http)
                         self.requests_sent += 1
                         self.units_sent += YOUTUBE_API_METHOD_COSTS.get(operation, 1)
                         return request.execute()

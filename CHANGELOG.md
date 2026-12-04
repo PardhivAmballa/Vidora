@@ -2,6 +2,17 @@
 
 All notable changes to Vidora are listed here. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions follow [Semantic Versioning](https://semver.org/).
 
+## [Unreleased]
+
+### Added
+- `run_vidora_demo.cmd` launcher, now tracked in the repository.
+
+### Fixed
+- Recommendations returned nothing for mixed interests (D-11) and kept unused search quota (D-12).
+- OAuth retry after a rejected access token (D-13).
+- Demo runner asks for approval of the shown proposal before creating a playlist (D-14).
+- Invalid video IDs report their error code (D-15); the CI secret scan reads tracked files only (D-16).
+
 ## [1.0.2] - 2026-12-04
 
 Stage 4 submission build: SDLC and documentation compliance, verified with live end-to-end checks.

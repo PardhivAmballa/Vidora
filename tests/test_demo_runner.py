@@ -272,3 +272,49 @@ def test_demo_runner_requests_write_scope_only_for_confirm_playlist(
     demo.main(["--oauth-checks"])
     assert auth_calls == [True, False, True]
     assert list((tmp_path / "logs").glob("evaluator_demo_*.json"))
+
+
+@pytest.mark.parametrize("answer, writes", [("yes", 1), ("y", 0), ("", 0), (None, 0)])
+def test_confirmed_creation_requires_approval_of_the_shown_proposal(
+    monkeypatch: pytest.MonkeyPatch, capsys, answer, writes
+):
+    """D-14 regression (BR-1): --confirm-playlist alone never writes to the account."""
+    import src.demo_runner as demo
+
+    proposal = {
+        "topic": "Raft",
+        "selected_duration_minutes": 10,
+        "selected_videos": [{"rank": 1, "title": "Raft lecture", "url": "https://example.invalid"}],
+    }
+    confirmations: list = []
+
+    async def fake_invoke(self, tool_name, arguments):
+        if tool_name != "create_constrained_playlist":
+            return {"status": "completed"}
+        if arguments.get("confirmed"):
+            confirmations.append(arguments)
+            return {"status": "completed"}
+        return {"status": "awaiting_confirmation", "proposal_id": "prop-1", "proposal": proposal}
+
+    def fake_input(_prompt):
+        if answer is None:
+            raise EOFError
+        return answer
+
+    class _SeedProvider:
+        def get_video_metadata(self, video_id):
+            return {"title": video_id}
+
+    monkeypatch.setattr(demo.DemoRunner, "_invoke", fake_invoke)
+    monkeypatch.setattr("builtins.input", fake_input)
+    from src.quota import QuotaAndCacheService
+
+    runner = demo.DemoRunner(Path("."), demo.SecretRedactor())
+    runner._provider = _SeedProvider()
+    runner._quota = QuotaAndCacheService(db_path=":memory:")
+    runner.run_oauth_checks(confirm_playlist=True)
+
+    assert "Raft lecture" in capsys.readouterr().out
+    assert len(confirmations) == writes
+    (check,) = [c for c in runner.report["checks"] if c["name"] == "playlist_confirmed_creation"]
+    assert check["status"] == ("completed" if writes else "declined")

@@ -903,3 +903,38 @@ def test_search_candidate_channels_keeps_search_order_drops_missing_and_duplicat
 
     assert [item["channel_id"] for item in results] == [first, second]
     assert [call["id"] for call in client._channels.calls] == [f"{first},{missing},{second}"]
+
+
+def test_rejected_access_token_is_refreshed_and_request_retried(monkeypatch, tmp_path):
+    """D-14 regression (NFR-SEC-3): a 401 on real Google credentials refreshes once and retries."""
+    from google.oauth2.credentials import Credentials
+
+    monkeypatch.setenv("GOOGLE_OAUTH_TOKEN_FILE", str(tmp_path / "token.json"))
+    refreshes: List[bool] = []
+
+    def fake_refresh(self: Any, _request: Any) -> None:
+        refreshes.append(True)
+        self.token = "new-token"
+
+    monkeypatch.setattr(Credentials, "refresh", fake_refresh)
+
+    class _Unauthorized(Exception):
+        resp = type("Response", (), {"status": 401})()
+
+    class _RejectOnce:
+        calls = 0
+
+        def execute(self) -> Dict[str, Any]:
+            self.calls += 1
+            if self.calls == 1:
+                raise _Unauthorized("Invalid Credentials")
+            return {"items": []}
+
+    provider = YouTubeDataAPIV3Provider(
+        oauth_credentials=Credentials(token="old-token", refresh_token="fake-refresh")
+    )
+    request = _RejectOnce()
+    assert provider._execute_request(request, "videos.list", authenticated=True) == {"items": []}
+    assert refreshes == [True]
+    assert request.calls == 2
+    assert provider.requests_sent == 2

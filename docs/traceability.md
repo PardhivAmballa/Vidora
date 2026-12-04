@@ -10,7 +10,7 @@ This is the traceability matrix that SRS Appendix B.3 names `docs/traceability-m
 | :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- |
 | FR-1 Similar videos | `[[cosine-similarity-tfidf]]`, `[[metadata-tfidf-similarity-and-constraints]]` | ADR-01, ADR-04 | `src/server_discovery.py`, `src/similarity.py`, `src/provider.py` | TC-01–06, TC-47, TC-48, TC-L1, TC-L2, TC-L4 (`test_provider.py`, `test_similarity.py`, `test_server.py`, `test_e2e_mcp.py`, `test_live_api.py`) | `video-to-playlist` | D-01, D-09 | PR #1; `6438922`, `f0834ca`, `4179d04` |
 | FR-2 Similar channels | `[[metadata-tfidf-similarity-and-constraints]]` | ADR-02, ADR-04 | `src/server_discovery.py`, `src/provider.py`, `src/similarity.py` | TC-07–10, TC-L3 (`test_provider_extended.py`, `test_server.py`, `test_e2e_mcp.py`) | — (MCP tool `get_similar_channels`) | — | PR #1; `beb40dd` |
-| FR-3 Recommendations | `[[oauth2-token-lifecycle]]`, `[[youtube-api-quotas]]` | ADR-02, ADR-03 | `src/server_library.py`, `src/analytics.py`, `src/provider.py` | TC-11–13, TC-46 (`test_server.py`, `test_analytics.py`, `test_oauth_auth.py`, `test_e2e_mcp.py`) | — (MCP tool `get_recommendations`) | D-01, D-05, D-08 | PR #1; `1f249cb`, `f0834ca` |
+| FR-3 Recommendations | `[[oauth2-token-lifecycle]]`, `[[youtube-api-quotas]]` | ADR-02, ADR-03 | `src/server_library.py`, `src/analytics.py`, `src/provider.py` | TC-11–13, TC-46, TC-53, TC-54 (`test_server.py`, `test_analytics.py`, `test_oauth_auth.py`, `test_e2e_mcp.py`) | — (MCP tool `get_recommendations`) | D-01, D-05, D-08, D-11, D-12 | PR #1; `1f249cb`, `f0834ca` |
 | FR-4 Library analysis | `[[sqlite-cache-freshness-and-privacy]]` | ADR-03 | `src/server_library.py`, `src/analytics.py` | TC-14–17, TC-49 (`test_analytics.py`, `test_server.py`, `test_e2e_mcp.py`) | — (MCP tool `analyse_library`) | — | PR #1; `1f249cb` |
 | FR-5 Constrained playlist | `[[playlist-constraint-algorithm]]`, `[[playlist-confirmation-and-idempotency]]` | ADR-01, ADR-03, ADR-04 | `src/server_playlist.py`, `src/server_state.py`, `src/provider.py` | TC-18–26, TC-45, TC-51, TC-L5 (`test_server.py`, `test_duration_parsing.py`, `test_provider_extended.py`, `test_e2e_mcp.py`) | `video-to-playlist` | D-02, D-07, D-10 | PR #1; `c09263a`, `beb40dd` |
 
@@ -38,6 +38,6 @@ This is the traceability matrix that SRS Appendix B.3 names `docs/traceability-m
 | NFR-SEC-5 Untrusted metadata | `[[prompt-injection-defense]]` | ADR-04 | `src/server_playlist.py` | TC-33 (`test_server.py`) | `video-to-playlist` | — | `beb40dd` |
 | NFR-SEC-6 Single-use, exact-proposal confirmation | `[[playlist-confirmation-and-idempotency]]` | ADR-04 | `src/server_playlist.py`, `src/server_state.py` | TC-28–32 (`test_server.py`) | `video-to-playlist` | — | `beb40dd` |
 | TQ-5 Offline CI, separate live tests | `[[github-actions-ci-setup]]` | — | `.github/workflows/ci.yml`, `tests/test_live_api.py` | testing.md §6 | `local-check` | — | `c09263a`, PR #1 |
-| TQ-8 Regression test per defect | `[[adr-governance-workflow]]` | — | `docs/defects.md` | D-01–D-10 regression tests | — | D-01–D-10 | 2026-12-04 |
+| TQ-8 Regression test per defect | `[[adr-governance-workflow]]` | — | `docs/defects.md` | D-01–D-15 regression tests | — | D-01–D-16 | 2026-12-04 |
 
 Brain notes are in `brain/resources/`; ADRs are in `docs/adr/`.

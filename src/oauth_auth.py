@@ -128,12 +128,16 @@ def _write_credentials(credentials: Any, token_path: Path) -> Path:
 def refresh_credentials(
     credentials: Any,
     token_output_path: PathInput = None,
+    force: bool = False,
 ) -> Any:
-    """Refresh expired credentials and optionally persist the updated token."""
+    """Refresh expired credentials and optionally persist the updated token.
+
+    `force` refreshes even credentials that look valid, for use after the API rejects them.
+    """
     # Already valid: no network call needed.
     is_expired = bool(getattr(credentials, "expired", False))
     is_valid = bool(getattr(credentials, "valid", True))
-    if is_valid and not is_expired:
+    if is_valid and not is_expired and not force:
         return credentials
     # Without a refresh token the user must authorize again.
     if not getattr(credentials, "refresh_token", None):

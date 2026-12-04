@@ -10,7 +10,7 @@ import subprocess
 import sys
 from datetime import datetime, timezone
 import tempfile
-from typing import Any, Dict, Iterable, List, Mapping, Optional, Sequence
+from typing import Any, Callable, Dict, Iterable, List, Mapping, Optional, Sequence
 
 from src.env_file import load_env_file  # noqa: F401  (re-exported for callers and tests)
 
@@ -131,7 +131,7 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument(
         "--confirm-playlist",
         action="store_true",
-        help="Execute two-step playlist creation (proposal -> confirmed creation) during oauth checks.",
+        help="Show the playlist proposal during oauth checks and create it only after you type 'yes'.",
     )
     parser.add_argument(
         "--all",
@@ -151,13 +151,35 @@ def _pytest_summary(output: str) -> str:
     return lines[-1] if lines else "Pytest finished without a parseable summary."
 
 
+def ask_playlist_approval(proposal: Mapping[str, Any]) -> bool:
+    """Show the exact proposal and return True only if the user types `yes`."""
+    print("\nProposed private playlist:", proposal.get("topic", ""))
+    for item in proposal.get("selected_videos", []):
+        print(
+            f"  {item.get('rank')}. {item.get('title')} "
+            f"({item.get('duration_formatted')}) {item.get('url')}"
+        )
+    print(f"Total: {proposal.get('selected_duration_minutes')} minutes")
+    try:
+        answer = input("Type 'yes' to create this playlist on your YouTube account: ")
+    except (EOFError, KeyboardInterrupt):
+        return False
+    return answer.strip().lower() == "yes"
+
+
 class DemoRunner:
     """Run selected Vidora checks and collect a sanitized report."""
 
-    def __init__(self, root: Path, redactor: SecretRedactor) -> None:
+    def __init__(
+        self,
+        root: Path,
+        redactor: SecretRedactor,
+        approve: Callable[[Mapping[str, Any]], bool] = ask_playlist_approval,
+    ) -> None:
         """Set the project root, redactor, and empty report state."""
         self.root = root
         self.redactor = redactor
+        self._approve = approve
         self._provider: Any = None
         self._quota: Any = None
         self.report: Dict[str, Any] = {
@@ -586,6 +608,19 @@ class DemoRunner:
                         "finished_at_utc": datetime.now(timezone.utc).isoformat(),
                         "status": "error",
                         "error_message": "Cannot confirm playlist: proposal was not generated.",
+                    }
+                )
+            elif not self._approve(proposal_obj):
+                self._record(
+                    {
+                        "name": "playlist_confirmed_creation",
+                        "tool": "create_constrained_playlist",
+                        "functional_requirement": "FR-5 (Confirmed Creation)",
+                        "input": {"confirmed": False},
+                        "started_at_utc": conf_started,
+                        "finished_at_utc": datetime.now(timezone.utc).isoformat(),
+                        "status": "declined",
+                        "write_attempted": False,
                     }
                 )
             else:

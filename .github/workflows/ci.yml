@@ -56,7 +56,7 @@ jobs:
 
       - name: Secret scan on tracked files
         run: |
-          python -c "import pathlib, re; patterns=[r'AIza[0-9A-Za-z\-_]{35}', r'ya29\.[0-9A-Za-z\-_]+', r'GOCSPX-[0-9A-Za-z\-_]+']; hits=[str(p) for p in pathlib.Path('.').rglob('*') if p.is_file() and '.git' not in p.parts and p.suffix in {'.py','.md','.yml','.yaml','.json','.toml'} and any(re.search(pat, p.read_text(encoding='utf-8', errors='ignore')) for pat in patterns)]; assert not hits, f'Potential secret found in: {hits}'"
+          python -c "import pathlib, re, subprocess; patterns=[r'AIza[0-9A-Za-z\-_]{35}', r'ya29\.[0-9A-Za-z\-_]+', r'GOCSPX-[0-9A-Za-z\-_]+']; tracked=subprocess.check_output(['git','ls-files','-z'],text=True,encoding='utf-8').split(chr(0)); hits=[str(p) for p in map(pathlib.Path, filter(None, tracked)) if p.is_file() and p.suffix in {'.py','.md','.yml','.yaml','.json','.toml'} and any(re.search(pat, p.read_text(encoding='utf-8', errors='ignore')) for pat in patterns)]; assert not hits, f'Potential secret found in: {hits}'"
 
       - name: Run offline unit, integration, and security tests
         env:

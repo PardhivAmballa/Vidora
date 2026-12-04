@@ -2,7 +2,7 @@
 
 Developer API documentation for the Vidora MCP server (SRS §2.6, SE-7). Vidora is an MCP server over stdio (`python -m src.server`), not a REST API, so this page documents each MCP tool's inputs, outputs and errors instead of an OpenAPI file. Input schemas below are the ones the server returns from `tools/list`.
 
-All tools return one JSON text block. Invalid arguments are rejected **before** any quota is reserved or any YouTube call is made; they come back as an MCP error (`isError`) with a message that names the bad parameter. Every successful discovery response also includes a `quota` object (see `vidora://quota/status`).
+All tools return one JSON text block. Invalid arguments are rejected **before** any quota is reserved or any YouTube call is made; they come back as a JSON-RPC error with a message that names the bad parameter. Every successful discovery response also includes a `quota` object (see `vidora://quota/status`).
 
 ## Tools
 
@@ -39,7 +39,9 @@ All tools return one JSON text block. Invalid arguments are rejected **before** 
 | :--- | :--- | :--- | :--- |
 | `top_k` | integer | no | 1–25, default 5 |
 
-**Output:** `status` (`completed` or `partial_data`), `recommendations[]` (video fields plus `reason`), `collection_availability` (`liked_videos`, `subscriptions`, `playlist_videos`: `available`, `empty` or `unavailable`), `collection_errors`, `summary`, `watch_history_used: false`. Interests are the most frequent meaningful words in the user's liked videos, subscriptions and playlists (FR-3.2); candidates already in the library are excluded.
+**Output:** `status` (`completed` or `partial_data`), `recommendations[]` (video fields plus `reason`), `collection_availability` (`liked_videos`, `subscriptions`, `playlist_videos`: `available`, `empty` or `unavailable`), `collection_errors`, `summary`, `watch_history_used: false`. Interests are the most frequent meaningful words in the user's liked videos, subscriptions and playlists (FR-3.2); candidates already in the library are excluded. The search uses the top 5 interest keywords and, if that finds nothing new, searches once more with the top 2.
+
+**Quota:** about 135 units and 1 `search.list` call at the default `top_k`; the fallback search adds 100 units and 1 call. Large libraries add 1 unit per extra page read.
 
 **Errors:** `{"status": "authorization_required", "code": "AUTH_REQUIRED", "next_step": …}` when the token is missing, expired or revoked (FR-3.6).
 
@@ -78,7 +80,7 @@ No inputs. Deletes this MCP session's saved library snapshots and pending propos
 | URI | Content |
 | :--- | :--- |
 | `vidora://quota/status` | `daily_limit`, `used_quota`, `remaining_quota`, `safety_reserve`, `search_calls_per_day`, `search_calls_used`, `search_calls_remaining`, `sqlite_enabled`, `quota_day` |
-| `vidora://playlist/proposal` | The calling session's pending proposals and their status; read-only |
+| `vidora://playlist/proposal` | The calling session's newest pending proposal and its status; read-only |
 
 ## Troubleshooting
 
