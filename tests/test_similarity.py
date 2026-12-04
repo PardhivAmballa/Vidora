@@ -92,3 +92,26 @@ def test_rank_with_stop_word_source_and_real_candidate_words_still_scores():
     assert ranked[0]["similarity_score"] == 0.0
     assert ranked[0]["similarity_rationale"] == "Cosine similarity over TF-IDF metadata features."
     assert ranked[0]["rank"] == 1
+
+
+def test_metadata_text_includes_category_name_from_id_or_name():
+    """FR-1.4: title, description, tags and category name form one text."""
+    text = build_metadata_text(
+        {"title": "Raft", "description": "Consensus", "tags": ["paxos"], "category_id": "27"}
+    )
+    assert text == "Raft Consensus paxos Education"
+    assert build_metadata_text({"title": "Raft", "category_name": "Science & Technology"}) == (
+        "Raft Science & Technology"
+    )
+    # Missing or unknown categories add nothing and never fail.
+    assert build_metadata_text({"title": "Raft", "category_id": ""}) == "Raft"
+    assert build_metadata_text({"title": "Raft", "category_id": "999"}) == "Raft"
+
+
+def test_shared_category_name_raises_similarity_when_other_text_is_equal():
+    source = {"title": "lecture notes", "category_id": "27"}
+    same_category = {"video_id": "a", "title": "lecture notes", "category_id": "27"}
+    other_category = {"video_id": "b", "title": "lecture notes", "category_id": "10"}
+    ranked = rank_by_metadata_similarity(source, [other_category, same_category])
+    assert ranked[0]["video_id"] == "a"
+    assert ranked[0]["similarity_score"] > ranked[1]["similarity_score"]

@@ -191,8 +191,8 @@ def test_e2e_protocol_and_similar_videos(tmp_path):
         assert item["url"] == f"https://www.youtube.com/watch?v={item['video_id']}"
         assert item["duration_formatted"]
         assert item["reason"].startswith("Ranked by TF-IDF metadata cosine similarity")
-    # videos.list + search.list + 3 hydration lookups.
-    assert out["quota_after"]["used_quota"] == 1 + 100 + 3
+    # videos.list + search.list + 1 batched candidate lookup + 3 hydration lookups.
+    assert out["quota_after"]["used_quota"] == 1 + 100 + 1 + 3
 
     assert "valid YouTube video ID" in out["invalid_error"]
     assert out["calls_added_by_invalid"] == 0
@@ -332,8 +332,8 @@ def test_e2e_engagement_analysis(tmp_path):
         LECTURE_HALL,
     }
     assert analysis["top_categories"] == [
-        {"category_id": "27", "count": 3},
-        {"category_id": "28", "count": 1},
+        {"category_id": "27", "category_name": "Education", "count": 3},
+        {"category_id": "28", "category_name": "Science & Technology", "count": 1},
     ]
     assert analysis["duration_preferences"]["average_minutes"] == 10.25
     assert analysis["watch_history_used"] is False

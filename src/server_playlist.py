@@ -26,6 +26,9 @@ LANGUAGE_NAME_CODES = {
     "japanese": "ja",
 }
 # A primary language subtag (2-3 letters) with optional subtags such as en-US, pt-BR, zh-Hant.
+# search.list returns at most 50 results per call; each may need one videos.list lookup.
+PROPOSAL_MAX_CANDIDATES = 50
+
 _LANGUAGE_CODE_PATTERN = re.compile(r"[A-Za-z]{2,3}(?:-[A-Za-z0-9]{2,8})*")
 
 
@@ -300,21 +303,33 @@ def handle_tool(name: str, arguments: Dict[str, Any], requester: object) -> list
 
         if not confirmed:
             # Build a preview only; this branch never writes to the YouTube account.
+            # Reserve every planned call before the first one (FR-5.5, NFR-PERF-2): one search
+            # plus one videos.list lookup per candidate. Lookups that are not needed are
+            # refunded after review, so the ledger matches what was actually sent.
+            hydration_cost = YOUTUBE_API_METHOD_COSTS["videos.list"]
+            hydration_reserved = PROPOSAL_MAX_CANDIDATES * hydration_cost
+            proposal_estimate = SEARCH_COST_ESTIMATE + hydration_reserved
             requests_before = _state._requests_sent()
             try:
                 _quota_service.reserve_usage(
                     "propose_playlist",
-                    SEARCH_COST_ESTIMATE,
+                    proposal_estimate,
+                    search_calls=1,
                 )
                 # search.list costs the same for 1-50 results, so request the maximum.
-                candidates = _provider.search_candidate_videos(query=topic.strip(), max_results=50)
+                candidates = _provider.search_candidate_videos(
+                    query=topic.strip(), max_results=PROPOSAL_MAX_CANDIDATES
+                )
             except QuotaExceededError as exc:
                 raise ValueError(f"Quota check failed: {exc}") from exc
             except YouTubeProviderError as exc:
+                # No candidate was looked up; the search is refunded only if it was never sent.
+                _quota_service.release_usage("propose_playlist", hydration_reserved)
                 _state._refund_if_no_request_sent(
-                    "propose_playlist", SEARCH_COST_ESTIMATE, requests_before
+                    "propose_playlist", SEARCH_COST_ESTIMATE, requests_before, search_calls=1
                 )
                 raise ValueError(f"Provider error ({exc.code}): {exc.message}") from exc
+            hydrations_sent = 0
 
             selected: List[Dict[str, Any]] = []
             used_minutes = 0.0
@@ -358,12 +373,15 @@ def handle_tool(name: str, arguments: Dict[str, Any], requester: object) -> list
                     # Fetch authoritative duration/language fields before applying limits.
                 )
                 if needs_hydration:
+                    if hydrations_sent >= PROPOSAL_MAX_CANDIDATES:
+                        unmet_notes.append(
+                            f"Excluded {video_id} because quota was insufficient to verify its constraints."
+                        )
+                        continue
                     requests_before = _state._requests_sent()
                     try:
-                        _quota_service.reserve_usage(
-                            "hydrate_playlist_candidate",
-                            YOUTUBE_API_METHOD_COSTS["videos.list"],
-                        )
+                        # Already paid for by the up-front proposal reservation.
+                        hydrations_sent += 1
                         details = _provider.get_video_metadata(video_id)
                         if details.get("video_id") and details["video_id"] != video_id:
                             unmet_notes.append(
@@ -373,17 +391,9 @@ def handle_tool(name: str, arguments: Dict[str, Any], requester: object) -> list
                         for key, value in details.items():
                             if value not in (None, ""):
                                 candidate[key] = value
-                    except QuotaExceededError:
-                        unmet_notes.append(
-                            f"Excluded {video_id} because quota was insufficient to verify its constraints."
-                        )
-                        continue
                     except YouTubeProviderError as exc:
-                        _state._refund_if_no_request_sent(
-                            "hydrate_playlist_candidate",
-                            YOUTUBE_API_METHOD_COSTS["videos.list"],
-                            requests_before,
-                        )
+                        if requests_before is not None and _state._requests_sent() == requests_before:
+                            hydrations_sent -= 1
                         unmet_notes.append(
                             f"Excluded {video_id} because metadata could not be verified ({exc.code})."
                         )
@@ -458,6 +468,10 @@ def handle_tool(name: str, arguments: Dict[str, Any], requester: object) -> list
                 candidate.setdefault("url", f"https://www.youtube.com/watch?v={video_id}")
                 selected.append(candidate)
                 used_minutes += dur_mins
+
+            unused_hydration = hydration_reserved - hydrations_sent * hydration_cost
+            if unused_hydration > 0:
+                _quota_service.release_usage("propose_playlist", unused_hydration)
 
             proposal_obj = {
                 "topic": topic.strip(),

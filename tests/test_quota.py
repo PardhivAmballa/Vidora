@@ -239,3 +239,82 @@ def test_sqlite_startup_total_is_never_negative(tmp_path, monkeypatch):
     reopened = QuotaAndCacheService(db_path=db_file)
     assert reopened.get_status()["used_quota"] == 0
     reopened.close()
+
+
+def test_search_list_daily_call_bucket_is_tracked_separately_from_units():
+    """SRS 2.5: search.list has its own 100-calls-per-day bucket, checked atomically."""
+    svc = QuotaAndCacheService(daily_limit=100000, safety_reserve=0, search_calls_per_day=2)
+    svc.reserve_usage("search_a", 100, search_calls=1)
+    svc.reserve_usage("search_b", 100, search_calls=1)
+    assert svc.remaining_search_calls() == 0
+    with pytest.raises(QuotaExceededError, match="search.list") as exc:
+        svc.reserve_usage("search_c", 100, search_calls=1)
+    assert exc.value.remaining_search_calls == 0
+    # The rejected request reserved nothing; non-search calls still fit the unit budget.
+    assert svc.get_status()["used_quota"] == 200
+    svc.reserve_usage("videos_only", 1)
+    svc.release_usage("search_b", 100, search_calls=1)
+    status = svc.get_status()
+    assert status["search_calls_used"] == 1
+    assert status["search_calls_remaining"] == 1
+    assert status["search_calls_per_day"] == 2
+
+
+def test_default_search_bucket_is_one_hundred_calls_per_day():
+    status = QuotaAndCacheService().get_status()
+    assert status["search_calls_per_day"] == 100
+    assert status["search_calls_remaining"] == 100
+
+
+def test_sqlite_ledger_records_remaining_budget_and_search_calls_across_restart(
+    tmp_path, monkeypatch
+):
+    """SRS 6.1: the quota record stores method, cost, time and remaining budget."""
+    db_file = str(tmp_path / "vidora.db")
+    monkeypatch.setattr(quota_mod, "_now", lambda: _utc(2026, 1, 15, 20))
+    svc = QuotaAndCacheService(daily_limit=1000, safety_reserve=0, db_path=db_file)
+    svc.reserve_usage("get_similar_videos", 107, search_calls=1)
+    svc.release_usage("get_similar_videos", 7)
+    svc.close()
+
+    conn = sqlite3.connect(db_file)
+    rows = conn.execute(
+        "SELECT operation, actual_cost, recorded_at, search_calls, remaining_budget"
+        " FROM quota_ledger ORDER BY id"
+    ).fetchall()
+    conn.close()
+    assert [(r[0], r[1], r[3], r[4]) for r in rows] == [
+        ("get_similar_videos", 107, 1, 893),
+        ("get_similar_videos:refund", -7, 0, 900),
+    ]
+    assert all(r[2] == _utc(2026, 1, 15, 20) for r in rows)
+
+    reopened = QuotaAndCacheService(daily_limit=1000, safety_reserve=0, db_path=db_file)
+    status = reopened.get_status()
+    assert status["used_quota"] == 100
+    assert status["search_calls_used"] == 1
+    reopened.close()
+
+
+def test_sqlite_ledger_from_older_schema_is_upgraded_in_place(tmp_path, monkeypatch):
+    db_file = str(tmp_path / "old.db")
+    monkeypatch.setattr(quota_mod, "_now", lambda: _utc(2026, 1, 15, 20))
+    conn = sqlite3.connect(db_file)
+    with conn:
+        conn.execute(
+            "CREATE TABLE quota_ledger (id INTEGER PRIMARY KEY AUTOINCREMENT, operation TEXT"
+            " NOT NULL, estimated_cost INTEGER NOT NULL, actual_cost INTEGER NOT NULL,"
+            " recorded_at REAL NOT NULL)"
+        )
+        conn.execute(
+            "INSERT INTO quota_ledger (operation, estimated_cost, actual_cost, recorded_at)"
+            " VALUES ('old', 5, 5, ?)",
+            (_utc(2026, 1, 15, 20),),
+        )
+    conn.close()
+
+    svc = QuotaAndCacheService(daily_limit=1000, safety_reserve=0, db_path=db_file)
+    assert svc.get_status()["used_quota"] == 5
+    svc.reserve_usage("new", 100, search_calls=1)
+    assert svc.get_status()["search_calls_used"] == 1
+    svc.close()

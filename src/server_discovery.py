@@ -12,6 +12,8 @@ from src.quota import QuotaExceededError, YOUTUBE_API_METHOD_COSTS
 from src.similarity import rank_by_metadata_similarity
 
 CHANNEL_QUERY_MAX_CHARS = 100
+# FR-1.3: configurable maximum candidate count; search.list returns at most 50 results.
+MAX_VIDEO_CANDIDATES = 50
 CHANNEL_QUERY_DESCRIPTION_WORDS = 8
 
 
@@ -73,35 +75,71 @@ def handle_tool(name: str, arguments: Dict[str, Any]) -> list[types.TextContent]
         if isinstance(top_k, bool) or not isinstance(top_k, int) or top_k < 1 or top_k > 25:
             raise ValueError("Invalid parameter: top_k must be an integer between 1 and 25.")
 
+        default_candidates = max(top_k * 2, 10)
+        max_candidates = arguments.get("max_candidates", default_candidates)
+        if (
+            isinstance(max_candidates, bool)
+            or not isinstance(max_candidates, int)
+            or not 1 <= max_candidates <= MAX_VIDEO_CANDIDATES
+        ):
+            raise ValueError(
+                "Invalid parameter: max_candidates must be an integer between 1 and "
+                f"{MAX_VIDEO_CANDIDATES}."
+            )
+
         video_id = _provider.extract_video_id(raw_video_id)
         cache_key = f"similar:{video_id}:{top_k}"
+        if max_candidates != default_candidates:
+            cache_key += f":{max_candidates}"
         cached = _quota_service.get_cached_entry(cache_key)
         if cached is not None:
             return [types.TextContent(type="text", text=cached)]
 
-        # Reserve quota up front: source lookup, one search, and hydrating the top results.
+        # Reserve quota up front: source lookup, one search, one batched candidate lookup,
+        # and hydrating the top results.
         estimate = (
             YOUTUBE_API_METHOD_COSTS["videos.list"]
             + SEARCH_COST_ESTIMATE
+            + YOUTUBE_API_METHOD_COSTS["videos.list"]
             + top_k * YOUTUBE_API_METHOD_COSTS["videos.list"]
         )
         requests_before = _state._requests_sent()
         try:
-            _quota_service.reserve_usage("get_similar_videos", estimate)
+            _quota_service.reserve_usage("get_similar_videos", estimate, search_calls=1)
             source_meta = _provider.get_video_metadata(video_id)
             search_query = source_meta.get("title") or video_id
             candidates = _provider.search_candidate_videos(
                 query=search_query,
-                max_results=max(top_k * 2, 10),
+                max_results=max_candidates,
             )
         except QuotaExceededError as exc:
             raise ValueError(f"Quota check failed: {exc}") from exc
         except YouTubeProviderError as exc:
-            _state._refund_if_no_request_sent("get_similar_videos", estimate, requests_before)
+            _state._refund_if_no_request_sent(
+                "get_similar_videos", estimate, requests_before, search_calls=1
+            )
             raise ValueError(f"Provider error ({exc.code}): {exc.message}") from exc
 
         # Drop the source video itself so it cannot appear as its own match.
         filtered_candidates = [c for c in candidates if c.get("video_id") != video_id]
+        # search.list omits tags and category, so fetch them in one call before ranking (FR-1.4).
+        fetch_details = getattr(_provider, "get_videos_metadata", None)
+        try:
+            details = (
+                fetch_details([str(c.get("video_id") or "") for c in filtered_candidates])
+                if callable(fetch_details)
+                else []
+            )
+        except (NotImplementedError, YouTubeProviderError):
+            details = []
+        if isinstance(details, list):
+            by_id = {d.get("video_id"): d for d in details if isinstance(d, dict)}
+            for candidate in filtered_candidates:
+                found = by_id.get(candidate.get("video_id"))
+                if found:
+                    for field in ("tags", "category_id", "description", "duration"):
+                        if found.get(field) not in (None, "", []):
+                            candidate[field] = found[field]
         # Compare only other videos, then enrich their display metadata.
         ranked = _hydrate_video_results(
             provider, rank_by_metadata_similarity(source_meta, filtered_candidates, top_k=top_k)
@@ -162,9 +200,13 @@ def handle_tool(name: str, arguments: Dict[str, Any]) -> list[types.TextContent]
         estimate = (
             SEARCH_COST_ESTIMATE + resolution_cost + 2 * YOUTUBE_API_METHOD_COSTS["channels.list"]
         )
+        # Candidate search, plus a second search when a handle must be resolved by search.
+        search_calls = 2 if channel_kind == "alias" else 1
         requests_before = _state._requests_sent()
         try:
-            _quota_service.reserve_usage("get_similar_channels", estimate)
+            _quota_service.reserve_usage(
+                "get_similar_channels", estimate, search_calls=search_calls
+            )
             source_channel = _provider.resolve_channel_identifier(raw_channel_id)
             channel_id = source_channel["channel_id"]
             query = _channel_search_query(source_channel) or channel_id
@@ -181,7 +223,9 @@ def handle_tool(name: str, arguments: Dict[str, Any]) -> list[types.TextContent]
                 }
             )
         except YouTubeProviderError as exc:
-            _state._refund_if_no_request_sent("get_similar_channels", estimate, requests_before)
+            _state._refund_if_no_request_sent(
+                "get_similar_channels", estimate, requests_before, search_calls=search_calls
+            )
             return _provider_error_result(exc)
 
         filtered = [item for item in candidates if item.get("channel_id") != channel_id]

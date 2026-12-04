@@ -51,7 +51,7 @@ def handle_tool(name: str, arguments: Dict[str, Any], requester: object) -> list
         )
         requests_before = _state._requests_sent()
         try:
-            _quota_service.reserve_usage("get_recommendations", estimate)
+            _quota_service.reserve_usage("get_recommendations", estimate, search_calls=1)
         except QuotaExceededError as exc:
             raise ValueError(f"Quota check failed: {exc}") from exc
 
@@ -79,7 +79,9 @@ def handle_tool(name: str, arguments: Dict[str, Any], requester: object) -> list
             )
         except YouTubeProviderError as exc:
             if exc.code == "AUTH_REQUIRED":
-                _state._refund_if_no_request_sent("get_recommendations", estimate, requests_before)
+                _state._refund_if_no_request_sent(
+                    "get_recommendations", estimate, requests_before, search_calls=1
+                )
                 return _authorization_error_result(exc)
             raise ValueError(f"Provider error ({exc.code}): {exc.message}") from exc
         finally:
@@ -96,6 +98,9 @@ def handle_tool(name: str, arguments: Dict[str, Any], requester: object) -> list
         )
         recommendations: List[Dict[str, Any]] = []
         query_terms = profile["interest_keywords"][:10]
+        if not query_terms:
+            # No search is sent, so return the reserved search.list call.
+            _quota_service.release_usage("get_recommendations", 0, search_calls=1)
         if query_terms:
             try:
                 candidates = _provider.search_candidate_videos(
@@ -105,7 +110,7 @@ def handle_tool(name: str, arguments: Dict[str, Any], requester: object) -> list
             except YouTubeProviderError as exc:
                 if exc.code == "AUTH_REQUIRED":
                     _state._refund_if_no_request_sent(
-                        "get_recommendations", estimate, requests_before
+                        "get_recommendations", estimate, requests_before, search_calls=1
                     )
                     return _authorization_error_result(exc)
                 if exc.code == "QUOTA_EXCEEDED":

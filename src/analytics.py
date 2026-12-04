@@ -5,7 +5,11 @@ from datetime import datetime, timedelta, timezone
 import re
 from typing import Any, Dict, List, Mapping, Optional, Sequence
 
-from src.similarity import build_metadata_text, rank_by_metadata_similarity
+from sklearn.feature_extraction.text import ENGLISH_STOP_WORDS
+
+from src.similarity import build_metadata_text, category_name, rank_by_metadata_similarity
+
+_URL_PATTERN = re.compile(r"(?:https?://|www\.)\S+")
 
 
 # Collections that make up a user's library, and the caveats reported with every analysis.
@@ -66,9 +70,18 @@ def _profile_record(collections: Mapping[str, Sequence[Mapping[str, Any]]]) -> D
 
 
 def _interest_keywords(profile: Mapping[str, Any]) -> List[str]:
-    """List the distinct lowercase words in the profile, sorted for stable output."""
-    text = build_metadata_text(dict(profile)).lower()
-    return sorted(set(re.findall(r"\b[a-z0-9][a-z0-9'-]{1,}\b", text)))
+    """List the profile's meaningful words, most frequent first (ties alphabetical).
+
+    Stop words, pure numbers and URL text are dropped, so the first words are the
+    user's main interests and can be used as the recommendation search query (FR-3).
+    """
+    text = _URL_PATTERN.sub(" ", build_metadata_text(dict(profile)).lower())
+    counts = Counter(
+        word
+        for word in re.findall(r"\b[a-z0-9][a-z0-9'-]{1,}\b", text)
+        if word not in ENGLISH_STOP_WORDS and not word.isdigit()
+    )
+    return [word for word, _ in sorted(counts.items(), key=lambda entry: (-entry[1], entry[0]))]
 
 
 def _score_candidate(
@@ -308,7 +321,11 @@ def _engagement_metrics(
         )
     ]
     top_categories = [
-        {"category_id": category_id, "count": count}
+        {
+            "category_id": category_id,
+            "category_name": category_name({"category_id": category_id}),
+            "count": count,
+        }
         for category_id, count in sorted(
             category_counts.items(), key=lambda entry: (-entry[1], entry[0])
         )

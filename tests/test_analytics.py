@@ -64,7 +64,9 @@ def test_engagement_metrics_use_upload_dates_and_report_empty_data():
         playlist_videos=None,
     )
     assert result["top_channels"][0]["count"] == 2
-    assert result["top_categories"] == [{"category_id": "27", "count": 2}]
+    assert result["top_categories"] == [
+        {"category_id": "27", "category_name": "Education", "count": 2}
+    ]
     assert result["duration_preferences"]["average_minutes"] == 14.75
     assert result["duration_preferences"]["bucket_distribution"] == {
         "<5m": 1,
@@ -246,3 +248,38 @@ def test_date_trends_by_month_use_activity_dates_not_upload_dates():
     assert comparison["new_subscriptions"]["by_month"] == {"2026-10": 1}
     # The existing upload-date trend is unchanged and still uses published_at.
     assert result["publish_trends"]["by_year"] == {"2019": 3}
+
+
+def test_interest_keywords_are_ranked_by_frequency_without_noise():
+    """D-08 regression (FR-3.2/FR-3.3): keywords were alphabetical and kept numbers."""
+    profile = build_user_interest_profile(
+        [
+            {"video_id": "v1", "title": "Raft consensus explained", "description": "MIT 6.824 2020"},
+            {"video_id": "v2", "title": "Raft leader election", "description": "about raft"},
+            {"video_id": "v3", "title": "Paxos and consensus", "description": "https://x.io/a"},
+        ],
+        [],
+        [],
+    )
+    keywords = profile["interest_keywords"]
+    assert keywords[:2] == ["raft", "consensus"]
+    assert not any(word.isdigit() for word in keywords)
+    assert not {"about", "and"} & set(keywords)
+    assert not {"https", "io"} & set(keywords)
+    # Ties keep a deterministic alphabetical order.
+    assert keywords.index("election") < keywords.index("paxos")
+
+
+def test_top_categories_report_readable_names_and_tolerate_unknown_ids():
+    result = analyze_user_engagement(
+        liked_videos=[
+            {"video_id": "a", "category_id": "28"},
+            {"video_id": "b", "category_id": "999"},
+        ],
+        subscriptions=[],
+        playlist_videos=[],
+    )
+    assert result["top_categories"] == [
+        {"category_id": "28", "category_name": "Science & Technology", "count": 1},
+        {"category_id": "999", "category_name": None, "count": 1},
+    ]

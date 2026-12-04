@@ -217,15 +217,18 @@ classDiagram
     class QuotaAndCacheService {
         +daily_limit: int
         +safety_reserve: int
+        +search_calls_per_day: int
         +db_path: str
         -_lock: Lock
         -_used_quota: int
+        -_search_calls_used: int
         +remaining_quota() int
         +available_for_workflow() int
         +preflight_check(estimated_cost) bool
-        +reserve_usage(operation, estimated_cost) int
+        +remaining_search_calls() int
+        +reserve_usage(operation, estimated_cost, search_calls) int
         +record_usage(operation, estimated_cost, actual_cost) int
-        +release_usage(operation, amount) int
+        +release_usage(operation, amount, search_calls) int
         +get_cached_entry(cache_key) str
         +set_cached_entry(cache_key, payload_json, ttl_seconds) None
         +get_status() dict
@@ -235,6 +238,7 @@ classDiagram
     class QuotaExceededError {
         +estimated_cost: int
         +remaining_quota: int
+        +remaining_search_calls: int
     }
 
     class server_state {
@@ -324,6 +328,8 @@ erDiagram
         INTEGER estimated_cost
         INTEGER actual_cost
         REAL recorded_at
+        INTEGER search_calls
+        INTEGER remaining_budget
     }
     METADATA_CACHE {
         TEXT cache_key PK

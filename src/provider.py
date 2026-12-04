@@ -129,6 +129,10 @@ class BaseYouTubeProvider(ABC):
     def search_candidate_videos(self, query: str, max_results: int = 10) -> List[Dict[str, Any]]:
         """Search candidate videos using documented YouTube Data API search."""
 
+    def get_videos_metadata(self, video_ids: List[str]) -> List[Dict[str, Any]]:
+        """Fetch normalized metadata for up to 50 videos in one videos.list call."""
+        raise NotImplementedError
+
     @abstractmethod
     def get_channel_metadata(self, channel_identifier: str) -> Dict[str, Any]:
         """Retrieve normalized metadata for a channel by ID, handle, or URL."""
@@ -665,6 +669,29 @@ class YouTubeDataAPIV3Provider(BaseYouTubeProvider):
                 recoverable=False,
             )
         return self._normalize_video_item(items[0])
+
+    def get_videos_metadata(self, video_ids: List[str]) -> List[Dict[str, Any]]:
+        """Fetch normalized metadata (tags, category, duration) for up to 50 videos in one call."""
+        ids = [vid for vid in video_ids if isinstance(vid, str) and VIDEO_ID_PATTERN.match(vid)]
+        ids = list(dict.fromkeys(ids))[:50]
+        if not ids:
+            return []
+        client = self._get_client()
+        try:
+            response = self._execute_request(
+                client.videos().list(part="snippet,contentDetails", id=",".join(ids)),
+                "videos.list",
+                read_only=True,
+            )
+        except YouTubeProviderError:
+            raise
+        except Exception as exc:
+            raise YouTubeProviderError(
+                code="YOUTUBE_API_ERROR",
+                message="Failed to retrieve video metadata from YouTube Data API v3.",
+                recoverable=True,
+            ) from exc
+        return [self._normalize_video_item(item) for item in response.get("items") or []]
 
     def search_candidate_videos(self, query: str, max_results: int = 10) -> List[Dict[str, Any]]:
         """Search for videos matching a query (search.list); returns snippet fields only, not durations."""

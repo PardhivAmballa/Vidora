@@ -15,6 +15,9 @@ Stage 3 deliverable. Each defect lists how it was found, the fix and the regress
 | D-05 | `python -m src.oauth_auth --authorize` ignored `.env` | Medium | 2026-11-29 | Fixed | D-05 fix (2026-12-02) | `test_cli_authorize_loads_oauth_paths_from_env_file`, `test_cli_env_file_does_not_override_shell_values` |
 | D-06 | YouTube API requests had no configurable transport timeout | Medium | 2026-12-04 | Fixed | — | `test_configured_timeout_is_used_for_api_key_and_oauth_transports`, `test_invalid_configured_request_timeout_is_rejected` |
 | D-07 | Conflicting audio and metadata languages passed the playlist filter | Medium | 2026-12-04 | Fixed | — | `test_language_constraint_rejects_audio_language_conflicting_with_metadata` |
+| D-08 | Recommendation search query built from alphabetical, not frequent, keywords | High | 2026-12-04 | Fixed | — | `test_interest_keywords_are_ranked_by_frequency_without_noise`, `test_recommendation_search_query_uses_most_frequent_interests` |
+| D-09 | Similar-video ranking omitted category name and candidate tags; candidate count fixed | Medium | 2026-12-04 | Fixed | — | `test_metadata_text_includes_category_name_from_id_or_name`, `test_similar_videos_ranks_candidates_with_batched_tags_and_category`, `test_similar_videos_candidate_pool_is_configurable_and_bounded` |
+| D-10 | `search.list` daily call limit not tracked; proposal lookups reserved after the first call; ledger lacked remaining budget | Medium | 2026-12-04 | Fixed | — | `test_search_list_daily_limit_rejects_before_any_api_call`, `test_playlist_proposal_reserves_planned_calls_before_first_api_call`, `test_sqlite_ledger_records_remaining_budget_and_search_calls_across_restart` |
 | N-01 | MCP Inspector shows an error for `prompts/list` | — | 2026-11-29 | Not a defect | — | — |
 
 ## Details
@@ -71,6 +74,27 @@ Stage 3 deliverable. Each defect lists how it was found, the fix and the regress
 - **Symptom:** a candidate with `defaultLanguage=en-GB` and `defaultAudioLanguage=hi` passed an English constraint because the filter accepted any matching language field.
 - **Fix:** when audio-language metadata is present, require it to match the requested language; use the video's default metadata language only when audio language is absent.
 - **Regression test:** `tests/test_server.py::test_language_constraint_rejects_audio_language_conflicting_with_metadata`.
+
+### D-08: Recommendation search query built from alphabetical, not frequent, keywords
+- **Requirement affected:** FR-3.2, FR-3.3 (find the user's interests and rank by similarity to them).
+- **Found by:** pre-submission audit; an in-memory run sent the query `2020 2023 824 about academy and consensus course distributed explain`.
+- **Cause:** `_interest_keywords` in `src/analytics.py` returned `sorted(set(words))`, and `get_recommendations` searched with the first ten, so numbers and stop words were chosen instead of the main interests.
+- **Fix:** keywords are counted and ordered by frequency (ties alphabetical); English stop words, pure numbers and URL text are dropped.
+- **Regression tests:** `tests/test_analytics.py::test_interest_keywords_are_ranked_by_frequency_without_noise`, `tests/test_server.py::test_recommendation_search_query_uses_most_frequent_interests`.
+
+### D-09: Similar-video ranking omitted category name and candidate tags; candidate count fixed
+- **Requirement affected:** FR-1.3 (configurable maximum candidate count), FR-1.4 (title, description, tags and category name in one TF-IDF text).
+- **Found by:** pre-submission audit against the SRS wording.
+- **Cause:** `build_metadata_text` ignored the category, and search results (which carry no tags or category) were ranked before any metadata lookup. The candidate count was fixed at `max(2 * top_k, 10)`.
+- **Fix:** the category name (from a static table of YouTube category IDs, so no extra API call) is added to the text; candidates get tags and category from one batched `videos.list` call (1 unit) before ranking; `get_similar_videos` accepts an optional `max_candidates` (1–50, same default). FR-4 top categories also report `category_name`.
+- **Regression tests:** `tests/test_similarity.py::test_metadata_text_includes_category_name_from_id_or_name`, `::test_shared_category_name_raises_similarity_when_other_text_is_equal`; `tests/test_server.py::test_similar_videos_ranks_candidates_with_batched_tags_and_category`, `::test_similar_videos_candidate_pool_is_configurable_and_bounded`.
+
+### D-10: Quota tracking gaps against SRS §2.5, FR-5.5 and §6.1
+- **Requirement affected:** SRS §2.5 (track the separate 100-calls-per-day `search.list` bucket), FR-5.5 / NFR-PERF-2 (reserve quota for planned calls before the first API call), §6.1 (the quota record stores the remaining budget).
+- **Found by:** pre-submission audit.
+- **Cause:** only quota units were tracked; a playlist proposal reserved its candidate lookups one at a time after the search had already run; ledger rows had no remaining-budget column.
+- **Fix:** `QuotaAndCacheService` tracks `search.list` calls per quota day and rejects a request before any call when either limit would be exceeded; the proposal reserves the search plus 50 lookups up front and refunds the lookups it did not send; ledger rows store `search_calls` and `remaining_budget`, and older ledgers are upgraded in place.
+- **Regression tests:** `tests/test_quota.py::test_search_list_daily_call_bucket_is_tracked_separately_from_units`, `::test_sqlite_ledger_records_remaining_budget_and_search_calls_across_restart`, `::test_sqlite_ledger_from_older_schema_is_upgraded_in_place`; `tests/test_server.py::test_search_list_daily_limit_rejects_before_any_api_call`, `::test_playlist_proposal_reserves_planned_calls_before_first_api_call`, `::test_playlist_proposal_refunds_unused_lookups_after_review`.
 
 ### N-01: MCP Inspector error for `prompts/list` (not a defect)
 - **Observation:** the Inspector's message log shows `ERROR` for `prompts/list` on connect.

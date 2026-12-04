@@ -29,5 +29,6 @@ same numbering.
 
 ## 4. Engineering and Testing Requirements
 - **SE-1..7:** Maintain the SRS; provide architecture/UML/ER design; link ADRs to brain notes; maintain task planning and requirement traceability; isolate external services behind provider interfaces; and provide user/developer documentation.
+  The traceability matrix that SRS Appendix B.3 calls `docs/traceability-matrix.md` is kept as [`docs/traceability.md`](traceability.md), the file name used by the Stage 3 brief.
 - **TQ-1..12:** Cover unit, integration, and MCP end-to-end tests; negative and security cases; offline CI plus separately budgeted live tests; quota preflight; skill evaluation; regression tests for defects; and deletion/uncertain-write behavior.
 - **SB-1..6:** Maintain linked Second Brain notes, stage reviews, note citations from ADRs and skills, repository guidance, pull-request workflow, and team contributions.

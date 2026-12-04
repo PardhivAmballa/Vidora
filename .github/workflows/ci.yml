@@ -33,6 +33,15 @@ jobs:
           fi
           pip install -r requirements.txt
 
+      # SRS 6.3: every pull request runs build, lint, tests, secret scanning and repository checks.
+      - name: Build (compile all modules)
+        run: python -m compileall -q src tests
+
+      - name: Lint (syntax errors, undefined names, redefined tests)
+        run: |
+          pip install ruff
+          ruff check src tests --select E9,F63,F7,F82,F811
+
       - name: Validate SKILL.md frontmatter and naming
         run: |
           python -c "import glob, re; paths=sorted(glob.glob('skills/**/SKILL.md', recursive=True)); assert paths, 'No SKILL.md found'; [print('OK:', p) for p in paths if re.search(r'^---\s*\nname:\s*[a-z0-9-]+\s*\ndescription:\s*.+\n---', open(p, encoding='utf-8').read(), re.M)]"

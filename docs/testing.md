@@ -41,20 +41,20 @@ Out of scope: load testing and response-time targets (TBD-4 in the SRS).
 
 | File | Tests | Level | Main requirements |
 | :--- | ---: | :--- | :--- |
-| `test_similarity.py` | 6 | Unit | FR-1.4, FR-2.3, NFR-QUAL-5 |
+| `test_similarity.py` | 8 | Unit | FR-1.4, FR-2.3, NFR-QUAL-5 |
 | `test_duration_parsing.py` | 62 | Unit | FR-5.2, TQ-1 |
-| `test_quota.py` | 18 | Unit | BR-4, NFR-PERF-2, NFR-PERF-3, §6.1 |
+| `test_quota.py` | 22 | Unit | BR-4, NFR-PERF-2, NFR-PERF-3, §2.5, §6.1 |
 | `test_provider.py` | 5 | Unit | FR-1.1, FR-1.2, FR-1.6, FR-2.1 |
 | `test_provider_extended.py` | 31 | Unit / integration | FR-2, FR-3, FR-5.7, FR-5.8, NFR-PERF-1, NFR-SEC-2, TQ-4 |
-| `test_analytics.py` | 8 | Unit | FR-3.3, FR-3.4, FR-4.1–4.5 |
+| `test_analytics.py` | 10 | Unit | FR-3.2, FR-3.3, FR-3.4, FR-4.1–4.5 |
 | `test_oauth_auth.py` | 21 | Unit / integration | NFR-SEC-1, NFR-SEC-3, FR-3.6, FR-5.7 |
 | `test_demo_runner.py` | 7 | Unit | Demo tooling, NFR-SEC-2 |
 | `test_placeholder.py` | 5 | Integration | Tool registration, FR-5.6 |
-| `test_server.py` | 130 | Integration | FR-1 to FR-5, NFR-SAFE, NFR-SEC, BR-4 |
+| `test_server.py` | 136 | Integration | FR-1 to FR-5, NFR-SAFE, NFR-SEC, BR-4 |
 | `test_security.py` | 3 | Security | NFR-SAFE-1, NFR-SEC-4, BR-4 |
 | `test_e2e_mcp.py` | 9 | System (MCP stdio) | FR-1 to FR-5, TQ-3, TQ-6 |
 | `test_live_api.py` | 10 (6 live + 4 guard) | Live / guard | TQ-5 |
-| **Total** | **315** | | |
+| **Total** | **329** | | |
 
 ## 5. Test cases
 
@@ -114,6 +114,13 @@ The table lists the key test cases per requirement. Each ID points at a real tes
 | TC-43 | NFR-SEC-4 | `test_server.py::test_unsupported_or_malformed_language_is_rejected_before_quota_or_search` | Invalid language rejected before any quota or search |
 | TC-44 | NFR-PERF-1 | `test_provider_extended.py::test_configured_timeout_is_used_for_api_key_and_oauth_transports`, `::test_invalid_configured_request_timeout_is_rejected` | Both transports use the configured timeout; malformed, non-positive, or non-finite values are rejected |
 | TC-45 | FR-5.3 | `test_server.py::test_language_constraint_rejects_audio_language_conflicting_with_metadata` | Audio language takes precedence over conflicting metadata language |
+| TC-46 | FR-3.2, FR-3.3 (D-08) | `test_analytics.py::test_interest_keywords_are_ranked_by_frequency_without_noise`, `test_server.py::test_recommendation_search_query_uses_most_frequent_interests` | Interest keywords and the recommendation search query are ordered by frequency, without stop words, numbers or URL text |
+| TC-47 | FR-1.4 (D-09) | `test_similarity.py::test_metadata_text_includes_category_name_from_id_or_name`, `::test_shared_category_name_raises_similarity_when_other_text_is_equal`, `test_server.py::test_similar_videos_ranks_candidates_with_batched_tags_and_category` | Title, description, tags and category name form the TF-IDF text; candidates get tags and category in one `videos.list` call before ranking |
+| TC-48 | FR-1.3 (D-09) | `test_server.py::test_similar_videos_candidate_pool_is_configurable_and_bounded` | `max_candidates` (1–50) sets the candidate count; invalid values are rejected before any call |
+| TC-49 | FR-4.1 | `test_analytics.py::test_top_categories_report_readable_names_and_tolerate_unknown_ids` | Top categories show a readable name; unknown IDs give `null` |
+| TC-50 | §2.5, BR-4 (D-10) | `test_quota.py::test_search_list_daily_call_bucket_is_tracked_separately_from_units`, `::test_default_search_bucket_is_one_hundred_calls_per_day`, `test_server.py::test_search_list_daily_limit_rejects_before_any_api_call` | The separate 100-calls-per-day `search.list` bucket is tracked and enforced before any API call |
+| TC-51 | FR-5.5, NFR-PERF-2 (D-10) | `test_server.py::test_playlist_proposal_reserves_planned_calls_before_first_api_call`, `::test_playlist_proposal_refunds_unused_lookups_after_review` | A proposal reserves the search and all candidate lookups before the first call and refunds unused lookups |
+| TC-52 | §6.1 (D-10) | `test_quota.py::test_sqlite_ledger_records_remaining_budget_and_search_calls_across_restart`, `::test_sqlite_ledger_from_older_schema_is_upgraded_in_place` | Ledger rows store method, cost, time, search calls and remaining budget; older ledgers are upgraded |
 
 ### 5.3 Live API (TQ-5)
 
@@ -134,16 +141,20 @@ Commands: `python -m compileall src tests` and `pytest -v` (Windows, Python 3.13
 
 | Result | Count |
 | :--- | ---: |
-| Passed | 309 |
+| Passed | 323 |
 | Failed | 0 |
 | Skipped | 6 (the live tests in `test_live_api.py`; skipped by design without `VIDORA_LIVE_TESTS=1`) |
-| Duration | 55.09 s |
+| Duration | 30.27 s |
+
+Re-run after the D-08 to D-10 requirement fixes. Before the fixes the suite was 309 passed, 6 skipped; the 14 new regression tests (TC-46 to TC-52) each fail on the previous code. A duplicated definition of `test_language_constraint_rejects_audio_language_conflicting_with_metadata`, which hid the first copy, was removed; the remaining test is unchanged.
 
 Bytecode compilation completed successfully. `git diff --check` reported no whitespace errors; it noted LF-to-CRLF conversion warnings in pre-existing Obsidian workspace files.
 
-The same suite runs on every push and pull request in GitHub Actions (`offline-pr-checks` job), together with SKILL.md frontmatter validation, a brain wikilink check and a secret scan.
+The same suite runs on every push and pull request in GitHub Actions (`offline-pr-checks` job), together with a build step (`python -m compileall`), a lint step (`ruff check src tests --select E9,F63,F7,F82,F811`), SKILL.md frontmatter validation, a brain wikilink check and a secret scan (SRS 6.3).
 
-### 6.2 Live suite (2026-12-02)
+### 6.2 Live suite (2026-12-02; re-run 2026-12-04)
+
+Re-run on 2026-12-04 after the D-08 to D-10 fixes: 10 passed within the 500-unit cap (API key only, no OAuth, no writes).
 
 Command: `VIDORA_LIVE_TESTS=1 VIDORA_LIVE_QUOTA_CAP=500 python -m pytest tests/test_live_api.py -v`, with a real API key and no OAuth token.
 
@@ -174,14 +185,14 @@ OAuth was refreshed in memory for the read-only live calls; the saved token file
 
 | Requirement group | Covered by | Status |
 | :--- | :--- | :--- |
-| FR-1 Similar videos | TC-01–06, TC-L1, TC-L2, TC-L4 | Pass |
+| FR-1 Similar videos | TC-01–06, TC-47, TC-48, TC-L1, TC-L2, TC-L4 | Pass |
 | FR-2 Similar channels | TC-07–10, TC-L3 | Pass |
-| FR-3 Recommendations | TC-11–13 | Pass |
-| FR-4 Library analysis | TC-14–17 | Pass |
-| FR-5 Constrained playlist | TC-18–26, TC-45, TC-L5 | Pass |
+| FR-3 Recommendations | TC-11–13, TC-46 | Pass |
+| FR-4 Library analysis | TC-14–17, TC-49 | Pass |
+| FR-5 Constrained playlist | TC-18–26, TC-45, TC-51, TC-L5 | Pass |
 | NFR-SAFE / NFR-SEC | TC-27–37, TC-43 | Pass |
 | NFR-PERF-1 Request timeout | TC-44 | Pass |
-| BR-4 / NFR-PERF quota and cache | TC-38–42, TC-L6 | Pass |
+| BR-4 / NFR-PERF quota and cache | TC-38–42, TC-50–52, TC-L6 | Pass |
 
 ## 7. Skill evaluation results (TQ-7)
 
@@ -190,7 +201,7 @@ OAuth was refreshed in memory for the read-only live calls; the saved token file
 | Step | Command | Result |
 | :--- | :--- | :--- |
 | 1. Build | `python -m compileall src tests` and `python -c "import src.server"` | PASS |
-| 2. Test | `pytest -v` | PASS (309 passed, 6 skipped) |
+| 2. Test | `pytest -v` | PASS (323 passed, 6 skipped) |
 | 3. Server start | MCP server started over stdio by `tests/test_e2e_mcp.py` | PASS |
 | 4. Read-only call | `get_similar_videos` over MCP against the fake YouTube backend | PASS |
 | 5. Report | PASS or FAIL printed for each step | PASS |

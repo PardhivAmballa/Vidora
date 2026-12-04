@@ -7,6 +7,54 @@ from typing import Any, Dict, List, Optional
 from sklearn.feature_extraction.text import TfidfVectorizer
 from sklearn.metrics.pairwise import cosine_similarity
 
+# YouTube's standard video category IDs (videoCategories.list). A static table avoids an
+# extra API call; unknown IDs are simply left out of the text.
+YOUTUBE_CATEGORY_NAMES = {
+    "1": "Film & Animation",
+    "2": "Autos & Vehicles",
+    "10": "Music",
+    "15": "Pets & Animals",
+    "17": "Sports",
+    "18": "Short Movies",
+    "19": "Travel & Events",
+    "20": "Gaming",
+    "21": "Videoblogging",
+    "22": "People & Blogs",
+    "23": "Comedy",
+    "24": "Entertainment",
+    "25": "News & Politics",
+    "26": "Howto & Style",
+    "27": "Education",
+    "28": "Science & Technology",
+    "29": "Nonprofits & Activism",
+    "30": "Movies",
+    "31": "Anime/Animation",
+    "32": "Action/Adventure",
+    "33": "Classics",
+    "34": "Comedy",
+    "35": "Documentary",
+    "36": "Drama",
+    "37": "Family",
+    "38": "Foreign",
+    "39": "Horror",
+    "40": "Sci-Fi/Fantasy",
+    "41": "Thriller",
+    "42": "Shorts",
+    "43": "Shows",
+    "44": "Trailers",
+}
+
+
+def category_name(record: Dict[str, Any]) -> Optional[str]:
+    """Return a record's category name, from `category_name` or a known `category_id`."""
+    name = record.get("category_name")
+    if isinstance(name, str) and name.strip():
+        return name.strip()
+    category_id = record.get("category_id")
+    if category_id in (None, ""):
+        return None
+    return YOUTUBE_CATEGORY_NAMES.get(str(category_id).strip())
+
 
 def build_metadata_text(record: Dict[str, Any]) -> str:
     """
@@ -34,6 +82,11 @@ def build_metadata_text(record: Dict[str, Any]) -> str:
         clean_tags = [str(t).strip() for t in tags if isinstance(t, str) and t.strip()]
         if clean_tags:
             parts.append(" ".join(clean_tags))
+
+    # FR-1.4: the category name is part of the compared text when it is known.
+    name = category_name(record)
+    if name:
+        parts.append(name)
 
     return " ".join(parts).strip()
 

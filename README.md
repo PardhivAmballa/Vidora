@@ -100,7 +100,7 @@ Vidora exposes six MCP tools and two read-only resources.
 
 | Tool | Functional Requirement | Description |
 |---|---|---|
-| `get_similar_videos` | FR-1 | Ranks videos based on metadata similarity to a source video |
+| `get_similar_videos` | FR-1 | Ranks videos based on metadata similarity (title, description, tags, category name) to a source video; optional `top_k` (1–25) and `max_candidates` (1–50, default `max(2 * top_k, 10)`) |
 | `get_similar_channels` | FR-2 | Resolves a channel ID, URL, or handle and ranks similar channels |
 | `get_recommendations` | FR-3 | Recommends videos using authorised liked videos, subscriptions, and playlists |
 | `analyse_library` | FR-4 | Analyses authorised collections and optionally compares saved Vidora snapshots |
@@ -117,7 +117,7 @@ The `video-to-playlist` skill also gives a short, pre-confirmation analysis of t
 
 | Resource URI | Description |
 |---|---|
-| `vidora://quota/status` | Provides current API quota accounting information |
+| `vidora://quota/status` | Provides current API quota accounting: units used and remaining, safety reserve, and `search.list` calls used and remaining in YouTube's separate 100-calls-per-day bucket |
 | `vidora://playlist/proposal` | Provides the current session's pending playlist proposal and status |
 
 Resources expose information, whereas tools perform requested operations.
@@ -189,8 +189,13 @@ Vidora/
 │
 ├── brain/
 │   ├── index.md
-│   ├── inbox.md
 │   ├── log.md
+│   ├── inbox/
+│   │   └── inbox.md
+│   ├── areas/
+│   │   └── areas.md
+│   ├── archive/
+│   │   └── archive.md
 │   ├── projects/
 │   │   ├── stage-2-review.md
 │   │   ├── stage-3-review.md
@@ -288,7 +293,7 @@ The project follows a modular team structure in which every member contributes t
 |---|---|
 | Backend | `src/quota.py` |
 | Architecture & ADR | SQLite ER Diagram in `docs/architecture.md`; ADR-003 |
-| Second Brain | `brain/index.md`, `brain/inbox.md`, `brain/log.md`, project tracking and research resources |
+| Second Brain | `brain/index.md`, `brain/inbox/`, `brain/log.md`, project tracking and research resources |
 | Testing | `tests/test_quota.py` |
 
 **Primary responsibility:** API quota estimation, quota ledger, caching, SQLite persistence, and research documentation covering database and quota management.
@@ -682,7 +687,7 @@ The `brain/` directory maintains project knowledge using the PARA organisation m
 | Directory / File | Purpose |
 |---|---|
 | `brain/index.md` | Entry point to the knowledge base |
-| `brain/inbox.md` | Incoming and unorganised information |
+| `brain/inbox/` | Incoming and unorganised information |
 | `brain/log.md` | Records important activities and updates |
 | `brain/projects/` | Active project information |
 | `brain/areas/` | Ongoing responsibilities |

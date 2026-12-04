@@ -3,15 +3,17 @@
 Welcome to the Vidora (YouTube MCP Server) knowledge base.
 
 ## PARA Structure
-- `inbox.md` - Unsorted incoming research and raw notes (triage with the `brain-refine` skill)
+- `inbox/` - Unsorted incoming research and raw notes (triage with the `brain-refine` skill)
 - `projects/` - Active project deadlines, sprints, and task breakdowns
-- `areas/` - Ongoing responsibilities and maintenance guidelines (not yet populated)
+- `areas/` - Ongoing responsibilities and maintenance guidelines
 - `resources/` - Reference material, API docs, and research notes
-- `archive/` - Inactive or completed project references (not yet populated)
+- `archive/` - Inactive or completed project references
 
 ## Quick Links
 - [[log|Activity Log]]
 - [[inbox|Inbox]]
+- [[areas|Areas]]
+- [[archive|Archive]]
 
 ## Projects
 - [[stage-2-design-tracking|Stage 2 Design Tracking]] - FR-1 to FR-5 design tasks and validation focus

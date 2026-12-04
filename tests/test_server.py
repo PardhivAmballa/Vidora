@@ -1030,8 +1030,9 @@ def test_quota_stays_charged_when_request_reached_youtube_and_failed():
     with pytest.raises(ValueError, match="NOT_FOUND"):
         asyncio.run(server_mod.handle_call_tool("get_similar_videos", {"video_id": "cQP8WApzIQQ"}))
     assert provider.requests_sent == 1
-    # videos.list + search.list + top_k (5) hydration lookups were reserved and stay charged.
-    assert quota.get_status()["used_quota"] == 1 + 100 + 5
+    # videos.list + search.list + batched candidate lookup + top_k (5) hydration lookups
+    # were reserved and stay charged.
+    assert quota.get_status()["used_quota"] == 1 + 100 + 1 + 5
 
 
 class _NoUsableWordsProvider(_StubProvider):
@@ -1950,26 +1951,6 @@ def test_language_constraint_rejects_audio_language_conflicting_with_metadata():
     )
 
 
-def test_language_constraint_rejects_audio_language_conflicting_with_metadata():
-    catalog = _language_catalog() + [_video(4, 600, language="en-GB", audio_language="hi")]
-    data, _ = _propose(
-    _LanguageCatalogProvider(catalog),
-    {
-        "topic": "Machine Learning for Beginners",
-        "total_duration_minutes": 60,
-        "language": "en",
-    },
-    )
-
-    assert "cat00000004" not in {
-    item["video_id"] for item in data["proposal"]["selected_videos"]
-    }
-    assert (
-    "Excluded cat00000004 because language 'en' could not be confirmed."
-    in data["proposal"]["constraint_notes"]
-    )
-
-
 @pytest.mark.parametrize("value", ["English", "english", "EN", " en "])
 def test_language_names_and_codes_give_the_same_proposal(value):
     arguments = {"topic": "Machine Learning", "total_duration_minutes": 60}
@@ -2361,3 +2342,144 @@ def test_playlist_tool_schema_documents_id_only_confirmation():
     assert "required when confirmed is true" in properties["proposal_id"]["description"]
     assert properties["proposal"]["description"].startswith("Optional when confirming")
     assert "Required to propose" in properties["topic"]["description"]
+
+
+class _QueryCapturingProvider(_StubProvider):
+    """Record search arguments and batched metadata lookups."""
+
+    def __init__(self) -> None:
+        self.queries: List[str] = []
+        self.max_results: List[int] = []
+        self.batch_lookups: List[List[str]] = []
+        self.requests_sent = 0
+
+    def get_video_metadata(self, video_id_or_url: str) -> Dict[str, Any]:
+        self.requests_sent += 1
+        return super().get_video_metadata(video_id_or_url)
+
+    def search_candidate_videos(self, query: str, max_results: int = 10) -> List[Dict[str, Any]]:
+        self.requests_sent += 1
+        self.queries.append(query)
+        self.max_results.append(max_results)
+        return super().search_candidate_videos(query, max_results)
+
+    def get_videos_metadata(self, video_ids: List[str]) -> List[Dict[str, Any]]:
+        self.requests_sent += 1
+        self.batch_lookups.append(list(video_ids))
+        return [
+            {"video_id": vid, "category_id": "27", "tags": ["raft", "consensus"]}
+            for vid in video_ids
+        ]
+
+    def get_user_liked_videos(self) -> List[Dict[str, Any]]:
+        return [
+            {"video_id": "lik00000001", "title": "Raft consensus 2020", "description": "about raft"},
+            {"video_id": "lik00000002", "title": "Raft log replication", "description": "MIT 6.824"},
+        ]
+
+
+def test_recommendation_search_query_uses_most_frequent_interests():
+    """D-08 regression (FR-3.3): the search query starts with the user's main interests."""
+    provider = _QueryCapturingProvider()
+    server_mod.configure_services(
+        provider=provider,
+        quota_service=QuotaAndCacheService(daily_limit=5000, safety_reserve=100),
+    )
+    asyncio.run(server_mod.handle_call_tool("get_recommendations", {}))
+    assert len(provider.queries) == 1
+    terms = provider.queries[0].split()
+    assert terms[0] == "raft"
+    assert not any(term.isdigit() for term in terms)
+    assert "about" not in terms
+
+
+def test_similar_videos_candidate_pool_is_configurable_and_bounded():
+    """FR-1.3: configurable maximum candidate count, default max(2 * top_k, 10)."""
+    provider = _QueryCapturingProvider()
+    server_mod.configure_services(
+        provider=provider,
+        quota_service=QuotaAndCacheService(daily_limit=5000, safety_reserve=100),
+    )
+    asyncio.run(server_mod.handle_call_tool("get_similar_videos", {"video_id": "vid12345678"}))
+    asyncio.run(
+        server_mod.handle_call_tool(
+            "get_similar_videos", {"video_id": "vid12345678", "max_candidates": 3}
+        )
+    )
+    assert provider.max_results == [10, 3]
+    for bad in (0, 51, True, "5"):
+        with pytest.raises(ValueError, match="max_candidates"):
+            asyncio.run(
+                server_mod.handle_call_tool(
+                    "get_similar_videos", {"video_id": "vid12345678", "max_candidates": bad}
+                )
+            )
+    assert provider.max_results == [10, 3]
+    tools = {tool.name: tool for tool in asyncio.run(server_mod.handle_list_tools())}
+    assert "max_candidates" in tools["get_similar_videos"].input_schema["properties"]
+
+
+def test_similar_videos_ranks_candidates_with_batched_tags_and_category():
+    """FR-1.4: candidates get tags and category from one videos.list call before ranking."""
+    provider = _QueryCapturingProvider()
+    quota = QuotaAndCacheService(daily_limit=5000, safety_reserve=100)
+    server_mod.configure_services(provider=provider, quota_service=quota)
+    res = asyncio.run(
+        server_mod.handle_call_tool("get_similar_videos", {"video_id": "vid12345678", "top_k": 2})
+    )
+    data = json.loads(res[0].text)
+    assert provider.batch_lookups == [["cand0000001", "cand0000002"]]
+    assert all(item["category_id"] == "27" for item in data["similar_videos"])
+    # Source lookup + search + one batched lookup + 2 hydration lookups.
+    assert quota.get_status()["used_quota"] == 1 + 100 + 1 + 2
+
+
+def test_search_list_daily_limit_rejects_before_any_api_call():
+    """SRS 2.5 / BR-4: an exhausted search.list bucket blocks the request up front."""
+    provider = _QueryCapturingProvider()
+    server_mod.configure_services(
+        provider=provider,
+        quota_service=QuotaAndCacheService(
+            daily_limit=5000, safety_reserve=100, search_calls_per_day=0
+        ),
+    )
+    with pytest.raises(ValueError, match="search.list"):
+        asyncio.run(
+            server_mod.handle_call_tool("get_similar_videos", {"video_id": "vid12345678"})
+        )
+    assert provider.requests_sent == 0
+
+
+def test_playlist_proposal_reserves_planned_calls_before_first_api_call():
+    """FR-5.5 / NFR-PERF-2: search plus all candidate lookups must fit before any call."""
+    provider = _QueryCapturingProvider()
+    # 100 (search) + 100 (reserve) fits, but 100 + 50 lookups + 100 does not.
+    server_mod.configure_services(
+        provider=provider,
+        quota_service=QuotaAndCacheService(daily_limit=220, safety_reserve=100),
+    )
+    with pytest.raises(ValueError, match="Quota check failed"):
+        asyncio.run(
+            server_mod.handle_call_tool(
+                "create_constrained_playlist",
+                {"topic": "Distributed Systems", "total_duration_minutes": 30},
+            )
+        )
+    assert provider.requests_sent == 0
+
+
+def test_playlist_proposal_refunds_unused_lookups_after_review():
+    provider = _QueryCapturingProvider()
+    quota = QuotaAndCacheService(daily_limit=5000, safety_reserve=100)
+    server_mod.configure_services(provider=provider, quota_service=quota)
+    asyncio.run(
+        server_mod.handle_call_tool(
+            "create_constrained_playlist",
+            {"topic": "Distributed Systems", "total_duration_minutes": 30},
+        )
+    )
+    status = quota.get_status()
+    # Stub candidates already carry durations, so only the search is charged.
+    assert provider.requests_sent == 1
+    assert status["used_quota"] == 100
+    assert status["search_calls_used"] == 1

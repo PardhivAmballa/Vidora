@@ -1,6 +1,6 @@
 # Vidora Requirements Traceability Matrix
 
-Each row traces a requirement from the [SRS](srs.md) through its brain note, ADR, code, tests, skill and the change that delivered it (SE-5). Test-case IDs (TC-xx) refer to [testing.md](testing.md); defect IDs (D-xx) refer to [defects.md](defects.md).
+This is the traceability matrix that SRS Appendix B.3 names `docs/traceability-matrix.md`; it uses the Stage 3 file name. Each row traces a requirement from the [SRS](srs.md) through its brain note, ADR, code, tests, skill and the change that delivered it (SE-5). Test-case IDs (TC-xx) refer to [testing.md](testing.md); defect IDs (D-xx) refer to [defects.md](defects.md).
 
 **Issues and pull requests:** the team tracked work through commits on `main` and one pull request, [PR #1](https://github.com/PardhivAmballa/Vidora/pull/1) (merged as `feb1e07`), which delivered the Stage 3 test suite and feature improvements across most modules. No GitHub Issues were filed during Stages 1–3, so the Issue column lists the defect-log entry where one exists. New work should open an Issue first and reference it in the pull request (SRS §6.3).
 
@@ -8,11 +8,11 @@ Each row traces a requirement from the [SRS](srs.md) through its brain note, ADR
 
 | Requirement | Brain note | ADR | Code | Tests | Skill | Issue / defect | PR / commit |
 | :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- |
-| FR-1 Similar videos | `[[cosine-similarity-tfidf]]`, `[[metadata-tfidf-similarity-and-constraints]]` | ADR-01, ADR-04 | `src/server_discovery.py`, `src/similarity.py`, `src/provider.py` | TC-01–06, TC-L1, TC-L2, TC-L4 (`test_provider.py`, `test_similarity.py`, `test_server.py`, `test_e2e_mcp.py`, `test_live_api.py`) | `video-to-playlist` | D-01 | PR #1; `6438922`, `f0834ca`, `4179d04` |
+| FR-1 Similar videos | `[[cosine-similarity-tfidf]]`, `[[metadata-tfidf-similarity-and-constraints]]` | ADR-01, ADR-04 | `src/server_discovery.py`, `src/similarity.py`, `src/provider.py` | TC-01–06, TC-47, TC-48, TC-L1, TC-L2, TC-L4 (`test_provider.py`, `test_similarity.py`, `test_server.py`, `test_e2e_mcp.py`, `test_live_api.py`) | `video-to-playlist` | D-01, D-09 | PR #1; `6438922`, `f0834ca`, `4179d04` |
 | FR-2 Similar channels | `[[metadata-tfidf-similarity-and-constraints]]` | ADR-02, ADR-04 | `src/server_discovery.py`, `src/provider.py`, `src/similarity.py` | TC-07–10, TC-L3 (`test_provider_extended.py`, `test_server.py`, `test_e2e_mcp.py`) | — (MCP tool `get_similar_channels`) | — | PR #1; `beb40dd` |
-| FR-3 Recommendations | `[[oauth2-token-lifecycle]]`, `[[youtube-api-quotas]]` | ADR-02, ADR-03 | `src/server_library.py`, `src/analytics.py`, `src/provider.py` | TC-11–13 (`test_server.py`, `test_analytics.py`, `test_oauth_auth.py`, `test_e2e_mcp.py`) | — (MCP tool `get_recommendations`) | D-01, D-05 | PR #1; `1f249cb`, `f0834ca` |
-| FR-4 Library analysis | `[[sqlite-cache-freshness-and-privacy]]` | ADR-03 | `src/server_library.py`, `src/analytics.py` | TC-14–17 (`test_analytics.py`, `test_server.py`, `test_e2e_mcp.py`) | — (MCP tool `analyse_library`) | — | PR #1; `1f249cb` |
-| FR-5 Constrained playlist | `[[playlist-constraint-algorithm]]`, `[[playlist-confirmation-and-idempotency]]` | ADR-01, ADR-03, ADR-04 | `src/server_playlist.py`, `src/server_state.py`, `src/provider.py` | TC-18–26, TC-45, TC-L5 (`test_server.py`, `test_duration_parsing.py`, `test_provider_extended.py`, `test_e2e_mcp.py`) | `video-to-playlist` | D-02, D-07 | PR #1; `c09263a`, `beb40dd` |
+| FR-3 Recommendations | `[[oauth2-token-lifecycle]]`, `[[youtube-api-quotas]]` | ADR-02, ADR-03 | `src/server_library.py`, `src/analytics.py`, `src/provider.py` | TC-11–13, TC-46 (`test_server.py`, `test_analytics.py`, `test_oauth_auth.py`, `test_e2e_mcp.py`) | — (MCP tool `get_recommendations`) | D-01, D-05, D-08 | PR #1; `1f249cb`, `f0834ca` |
+| FR-4 Library analysis | `[[sqlite-cache-freshness-and-privacy]]` | ADR-03 | `src/server_library.py`, `src/analytics.py` | TC-14–17, TC-49 (`test_analytics.py`, `test_server.py`, `test_e2e_mcp.py`) | — (MCP tool `analyse_library`) | — | PR #1; `1f249cb` |
+| FR-5 Constrained playlist | `[[playlist-constraint-algorithm]]`, `[[playlist-confirmation-and-idempotency]]` | ADR-01, ADR-03, ADR-04 | `src/server_playlist.py`, `src/server_state.py`, `src/provider.py` | TC-18–26, TC-45, TC-51, TC-L5 (`test_server.py`, `test_duration_parsing.py`, `test_provider_extended.py`, `test_e2e_mcp.py`) | `video-to-playlist` | D-02, D-07, D-10 | PR #1; `c09263a`, `beb40dd` |
 
 ## Skill requirements
 
@@ -29,7 +29,7 @@ Each row traces a requirement from the [SRS](srs.md) through its brain note, ADR
 
 | Requirement | Brain note | ADR | Code | Tests | Skill | Issue / defect | PR / commit |
 | :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- |
-| BR-4, NFR-PERF-2, TQ-6 Quota pre-flight | `[[quota-concurrency-and-budgeting]]`, `[[youtube-api-quotas]]` | ADR-03 | `src/quota.py` (`reserve_usage`) | TC-38, TC-39, TC-40, TC-L6 (`test_quota.py`, `test_e2e_mcp.py`, `test_security.py`) | `local-check` | D-04 | `86276c1`, PR #1 |
+| BR-4, NFR-PERF-2, TQ-6 Quota pre-flight | `[[quota-concurrency-and-budgeting]]`, `[[youtube-api-quotas]]` | ADR-03 | `src/quota.py` (`reserve_usage`, `search.list` call bucket, ledger `remaining_budget`) | TC-38, TC-39, TC-40, TC-50–52, TC-L6 (`test_quota.py`, `test_server.py`, `test_e2e_mcp.py`, `test_security.py`) | `local-check` | D-04, D-10 | `86276c1`, PR #1 |
 | NFR-PERF-3 Metadata cache | `[[sqlite-cache-freshness-and-privacy]]`, `[[sqlite-fixture-caching]]` | ADR-03 | `src/quota.py` (`get_cached_entry`, `set_cached_entry`) | TC-41 (`test_quota.py`, `test_server.py`) | — | — | `86276c1` |
 | NFR-PERF-1 Configurable API timeout | `[[youtube-api-timeouts]]` | ADR-02 | `src/provider.py` (`YOUTUBE_API_TIMEOUT_SECONDS`) | TC-44 (`test_provider_extended.py`) | — | D-06 | 2026-12-04 |
 | NFR-SAFE-1, NFR-SAFE-2 Confirmation gate | `[[playlist-confirmation-and-idempotency]]` | ADR-04 | `src/server_playlist.py` | TC-25, TC-27 (`test_server.py`, `test_security.py`) | `video-to-playlist` | — | `beb40dd` |
@@ -38,6 +38,6 @@ Each row traces a requirement from the [SRS](srs.md) through its brain note, ADR
 | NFR-SEC-5 Untrusted metadata | `[[prompt-injection-defense]]` | ADR-04 | `src/server_playlist.py` | TC-33 (`test_server.py`) | `video-to-playlist` | — | `beb40dd` |
 | NFR-SEC-6 Single-use, exact-proposal confirmation | `[[playlist-confirmation-and-idempotency]]` | ADR-04 | `src/server_playlist.py`, `src/server_state.py` | TC-28–32 (`test_server.py`) | `video-to-playlist` | — | `beb40dd` |
 | TQ-5 Offline CI, separate live tests | `[[github-actions-ci-setup]]` | — | `.github/workflows/ci.yml`, `tests/test_live_api.py` | testing.md §6 | `local-check` | — | `c09263a`, PR #1 |
-| TQ-8 Regression test per defect | `[[adr-governance-workflow]]` | — | `docs/defects.md` | D-01–D-07 regression tests | — | D-01–D-07 | 2026-12-04 |
+| TQ-8 Regression test per defect | `[[adr-governance-workflow]]` | — | `docs/defects.md` | D-01–D-10 regression tests | — | D-01–D-10 | 2026-12-04 |
 
 Brain notes are in `brain/resources/`; ADRs are in `docs/adr/`.

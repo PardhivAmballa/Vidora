@@ -216,11 +216,13 @@ def _requests_sent() -> Optional[int]:
     return count if isinstance(count, int) and not isinstance(count, bool) else None
 
 
-def _refund_if_no_request_sent(operation: str, cost: int, before: Optional[int]) -> None:
+def _refund_if_no_request_sent(
+    operation: str, cost: int, before: Optional[int], search_calls: int = 0
+) -> None:
     """Release a reservation when no YouTube request was made since `before`."""
     assert _quota_service is not None
     if before is not None and _requests_sent() == before:
-        _quota_service.release_usage(operation, cost)
+        _quota_service.release_usage(operation, cost, search_calls=search_calls)
 
 
 def _units_sent() -> Optional[int]:

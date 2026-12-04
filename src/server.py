@@ -152,6 +152,11 @@ async def handle_list_tools(*_args: Any, **_kwargs: Any) -> list[types.Tool]:
                         "type": "integer",
                         "description": "Maximum number of ranked similar videos",
                     },
+                    "max_candidates": {
+                        "type": "integer",
+                        "description": "Maximum number of search candidates to rank (1-50); "
+                        "defaults to max(2 * top_k, 10)",
+                    },
                 },
                 "required": ["video_id"],
             },
