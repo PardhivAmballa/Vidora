@@ -13,3 +13,7 @@ Keeps the project's Obsidian Second Brain (`brain/`) clean, well-structured unde
 2. **Deduplicate & Consolidate:** Identify overlapping or duplicate notes covering the same topic and merge them cleanly while preserving requirement IDs, issue/PR references, and key findings.
 3. **Repair Wikilinks & Index:** Verify internal `[[wikilinks]]` across notes and update `brain/index.md` so active topics and core resources remain discoverable without broken links.
 4. **Log Refinement Run:** Record what was organized, merged, or repaired in `brain/log.md` before opening a pull request for review.
+
+## Related notes
+- [[para-knowledge-management]]: PARA placement rules used to move notes out of the inbox.
+- [[adr-governance-workflow]]: link and traceability conventions that refinement must keep intact.

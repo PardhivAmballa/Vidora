@@ -1,3 +1,9 @@
+---
+title: Playlist Confirmation Gate and Idempotency
+tags: [playlist, confirmation, security, FR-5, NFR-SEC-6]
+status: reference
+---
+
 # Playlist Confirmation Gate and Idempotency
 
 ## Overview

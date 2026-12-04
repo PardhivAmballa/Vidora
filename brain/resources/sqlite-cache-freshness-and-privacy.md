@@ -1,3 +1,9 @@
+---
+title: SQLite Cache Freshness and Privacy
+tags: [sqlite, caching, privacy, NFR-PERF-3, DM-1]
+status: reference
+---
+
 # SQLite Cache Freshness and Privacy
 
 ## Overview

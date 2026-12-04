@@ -181,6 +181,28 @@ The first live English preview exposed D-07: YouTube returned conflicting langua
 
 OAuth was refreshed in memory for the read-only live calls; the saved token file was not written. The report was checked for secret-named fields, credential-shaped strings, and configured secret values; none were found. No playlist creation or account write was performed.
 
+### 6.3.1 Live MCP client end-to-end run after the D-08 to D-10 fixes (2026-12-04)
+
+A real MCP `ClientSession` started `python -m src.server` over stdio with the local `.env` (API key and the saved OAuth token) and called every tool against the official YouTube Data API v3. Personal-library results were recorded as statuses and counts only. No playlist was confirmed.
+
+| Check | Result |
+| :--- | :--- |
+| Tools and resources listed (6 tools, 2 resources) | PASS |
+| FR-1 `get_similar_videos` (MIT 6.824 Lecture 1 URL, `top_k=5`): 5 ranked lecture videos, each with URL, channel, duration, category and reason | PASS |
+| FR-1.3 `max_candidates=15` | PASS |
+| FR-1.6 invalid video input rejected with an MCP error | PASS |
+| FR-2 `get_similar_channels` (`@mitocw`): 5 ranked channels with reasons | PASS |
+| FR-2.5 unknown channel ID reported as `CHANNEL_NOT_FOUND` | PASS |
+| FR-3 `get_recommendations`: `completed`, 5 recommendations, all with a reason, all three collections available, `watch_history_used=false` (the earlier run returned 0; D-08) | PASS |
+| FR-4 `analyse_library`: `completed`; first comparison `not_performed` (no earlier snapshot), second comparison `completed` (FR-4.4) | PASS |
+| FR-5 proposal (Distributed Systems lectures, 60 min, max 20 min, English): 7 videos, 56.97 min, 43 constraint notes, `awaiting_confirmation` | PASS |
+| NFR-SEC-6 forged `proposal_id` with `confirmed=true` rejected | PASS |
+| `vidora://quota/status`: 763 units and 6 of 100 `search.list` calls used for the whole run | PASS |
+| DM-1 `delete_user_data`: 2 snapshots and 1 pending proposal deleted | PASS |
+| **Total** | **14/14 PASS** |
+
+**`video-to-playlist` skill, live end to end (SK-1, FR-5 write), 2026-12-04.** Through the same kind of MCP client session: metadata-labelled overview of the MIT 6.824 Lecture 1 seed, 5 similar videos (FR-1), then a proposal for "Raft consensus algorithm explained" (45 min total, 20 min per video, English) with 6 videos from 6 channels totalling 44.12 min and 23 excluded candidates with reasons. After the team member explicitly approved that exact `proposal_id`, confirmation returned `completed`, 6 added and 0 failed. A read-only `playlists.list` check confirmed a **private** playlist with 6 items, and replaying the same confirmation was rejected (`Confirmation rejected: missing or unrecognized proposal_id`, NFR-SEC-6). Result: PASS.
+
 ### 6.4 Requirement coverage summary
 
 | Requirement group | Covered by | Status |
@@ -229,6 +251,9 @@ The Stage 4 live run completed the metadata overview, similarity search, and pro
 | `brain-refine` (SK-2.2) | Wikilink check across `brain/`: no unresolved links (CI step) | PASS |
 | `brain-ingest` (SK-2.1) | Every brain change recorded in `brain/log.md` | PASS |
 | `brain-query` (SK-2.3) | Answered why quota is rejected before API calls using `[[quota-concurrency-and-budgeting]]` and `[[youtube-api-quotas]]` | PASS (Stage 4 review) |
+| `brain-query` (SK-2.3), live run 2026-12-04 | "How is BR-4 enforced?" answered from `[[quota-concurrency-and-budgeting]]` → ADR-003 → `src/quota.py` `reserve_usage` → 5 cited tests, which were run and passed | PASS |
+| `local-check` (SK-2.4), live run 2026-12-04 | Build, offline tests (323 passed, 6 skipped), stdio server start and read-only `get_similar_videos` | PASS (5/5) |
+| SB-3 citations | Every ADR and every `SKILL.md` cites at least one existing brain note | PASS |
 | All skills (SK-2.5) | Stored as Agent Skills format `SKILL.md` files | PASS |
 
 ## 8. How to reproduce

@@ -21,6 +21,7 @@ Welcome to the Vidora (YouTube MCP Server) knowledge base.
 - [[stage-3-review|Stage 3 Review]] - test and CI results, defects and lessons
 - [[stage-4-review-demo-plan|Stage 4 Review and Demo Plan]] - live demo script, requirement walk-through and release steps
 - [[stage-4-review|Stage 4 Review (2026-12-04)]] - final offline verification and sanitized live tool outcomes
+- [[ai-session-2026-12-04-pre-submission-audit|AI Session 2026-12-04]] - pre-submission audit and requirement fixes (ai-session note)
 
 ## Resources
 

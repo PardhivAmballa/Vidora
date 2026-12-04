@@ -50,6 +50,10 @@ jobs:
         run: |
           python -c "import glob, os, re; md_files=glob.glob('brain/**/*.md', recursive=True); stems={os.path.splitext(os.path.basename(f))[0] for f in md_files}; links=[m for f in md_files for m in re.findall(r'\[\[([^\[\]|#]+)', open(f, encoding='utf-8').read())]; missing=[l for l in links if not l.startswith(('FR-','NFR-','ADR-','SK-')) and l not in stems]; assert not missing, f'Missing brain targets: {missing}'"
 
+      - name: Validate brain note schema (frontmatter with title and tags)
+        run: |
+          python -c "import glob, re; files=glob.glob('brain/*/**/*.md', recursive=True); assert files, 'No brain notes found'; bad=[f for f in files if not re.match(r'---\n(?:.*\n)*?title: .+\n(?:.*\n)*?tags: \[.*\]\n(?:.*\n)*?---\n', open(f, encoding='utf-8').read())]; assert not bad, f'Brain notes missing title/tags frontmatter: {bad}'; print('OK:', len(files), 'notes')"
+
       - name: Secret scan on tracked files
         run: |
           python -c "import pathlib, re; patterns=[r'AIza[0-9A-Za-z\-_]{35}', r'ya29\.[0-9A-Za-z\-_]+', r'GOCSPX-[0-9A-Za-z\-_]+']; hits=[str(p) for p in pathlib.Path('.').rglob('*') if p.is_file() and '.git' not in p.parts and p.suffix in {'.py','.md','.yml','.yaml','.json','.toml'} and any(re.search(pat, p.read_text(encoding='utf-8', errors='ignore')) for pat in patterns)]; assert not hits, f'Potential secret found in: {hits}'"

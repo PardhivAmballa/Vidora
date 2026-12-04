@@ -167,6 +167,7 @@ Vidora/
 │   ├── testing.md
 │   ├── defects.md
 │   ├── traceability.md
+│   ├── api.md
 │   │
 │   └── adr/
 │       ├── 001-mcp-transport-and-server-framework.md
@@ -321,6 +322,7 @@ All members contribute to the following shared artefacts:
 - `docs/testing.md` — Testing plan, test cases, execution results, and skill evaluation.
 - `docs/defects.md` — Defect log with the regression test for each fix.
 - `docs/architecture.md` — Complete system architecture and design diagrams.
+- `docs/api.md` — MCP tool reference (inputs, outputs, errors) and troubleshooting guide.
 - `docs/adr/` — Architecture Decision Records.
 - `.github/workflows/ci.yml` — Continuous Integration workflow.
 - `requirements.txt` — Python dependencies.
@@ -700,10 +702,21 @@ The Second Brain uses Obsidian wikilinks to connect research, design decisions, 
 
 The repository follows collaborative software engineering practices.
 
-- Incremental Git commits.
-- GitHub Issues for tracking work and defects.
+- Incremental Git commits from every team member.
+- Defects are logged with a regression test in `docs/defects.md`; new work should open a GitHub Issue first and reference it in its pull request.
 - Pull requests and code reviews.
 - Requirement-to-test traceability.
+
+### Branching strategy
+
+- `main` always passes CI and is what gets released.
+- Work happens on short-lived branches named `feature/<topic>`, `fix/<defect-id>` or `docs/<topic>`, merged into `main` by a pull request with at least one review; Second Brain and skill changes follow the same route (SB-5).
+- Releases are annotated tags `vMAJOR.MINOR.PATCH` on `main`, each with an entry in `CHANGELOG.md`.
+- In practice, changes were committed directly to `main`; the only pull request, [PR #1](https://github.com/PardhivAmballa/Vidora/pull/1), was merged without a recorded review, and no GitHub Issues were filed. `docs/traceability.md` records this; the strategy above applies to new work.
+
+### CI checks
+
+Every push and pull request runs: build (`compileall`), lint (`ruff`, critical rules), the offline test suite, SKILL.md frontmatter validation, brain note schema and wikilink validation, and a secret scan. Live API tests run separately on a weekly schedule with a fixed 500-unit budget.
 - Automated testing using pytest.
 - GitHub Actions for Continuous Integration.
 - Secret and configuration protection.

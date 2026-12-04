@@ -1,3 +1,9 @@
+---
+title: Metadata TF-IDF Similarity and Playlist Constraints
+tags: [similarity, tf-idf, playlist, FR-1, FR-5]
+status: reference
+---
+
 # Metadata TF-IDF Similarity and Playlist Constraints
 
 ## Overview
