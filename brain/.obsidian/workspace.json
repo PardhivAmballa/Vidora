@@ -4,11 +4,11 @@
     "type": "split",
     "children": [
       {
-        "id": "e913ba23df6e91a0",
+        "id": "55967b27db8028af",
         "type": "tabs",
         "children": [
           {
-            "id": "1aff7dbc2f11deb6",
+            "id": "0a39d74a892560d9",
             "type": "leaf",
             "state": {
               "type": "graph",
@@ -181,12 +181,18 @@
       "bases:Create new base": false
     }
   },
-  "active": "1aff7dbc2f11deb6",
+  "active": "0a39d74a892560d9",
   "lastOpenFiles": [
+    "projects/stage-4-review.md",
+    "resources/youtube-api-timeouts.md",
+    "projects/stage-4-review-demo-plan.md",
+    "projects/stage-3-review.md",
+    "projects/stage-2-review.md",
+    "2026-12-01.md",
+    "inbox.md",
     "resources/adr-governance-workflow.md",
     "resources/cosine-similarity-tfidf.md",
     "projects/stage-2-design-tracking.md",
-    "inbox.md",
     "index.md",
     "log.md"
   ]

@@ -262,6 +262,51 @@ def test_api_client_and_user_client_isolation(monkeypatch: pytest.MonkeyPatch):
     assert api_client is not user_client
 
 
+def test_configured_timeout_is_used_for_api_key_and_oauth_transports(
+    monkeypatch: pytest.MonkeyPatch,
+):
+    built_services: List[Dict[str, Any]] = []
+
+    def fake_build(service: str, version: str, **kwargs: Any) -> Any:
+        built_services.append({"service": service, "version": version, "kwargs": kwargs})
+        return object()
+
+    import googleapiclient.discovery
+    import src.provider
+    from google.oauth2.credentials import Credentials
+    from google_auth_httplib2 import AuthorizedHttp
+
+    monkeypatch.setenv("YOUTUBE_API_TIMEOUT_SECONDS", "12.5")
+    monkeypatch.setattr(googleapiclient.discovery, "build", fake_build)
+    monkeypatch.setattr(src.provider, "refresh_credentials", lambda credentials: credentials)
+
+    api_provider = YouTubeDataAPIV3Provider(api_key="placeholder")
+    api_provider._get_client()
+    api_transport = built_services[0]["kwargs"]["http"]
+    assert isinstance(api_transport, httplib2.Http)
+    assert api_transport.timeout == 12.5
+
+    credentials = Credentials(
+        token="offline-test-token",
+        scopes=["https://www.googleapis.com/auth/youtube.readonly"],
+    )
+    oauth_provider = YouTubeDataAPIV3Provider(oauth_credentials=credentials)
+    oauth_provider._get_user_client()
+    oauth_transport = built_services[1]["kwargs"]["http"]
+    assert isinstance(oauth_transport, AuthorizedHttp)
+    assert oauth_transport.http.timeout == 12.5
+
+
+@pytest.mark.parametrize("timeout", ["invalid", "0", "-1", "inf", "nan"])
+def test_invalid_configured_request_timeout_is_rejected(
+    monkeypatch: pytest.MonkeyPatch, timeout: str
+):
+    monkeypatch.setenv("YOUTUBE_API_TIMEOUT_SECONDS", timeout)
+
+    with pytest.raises(ValueError, match="positive finite number"):
+        YouTubeDataAPIV3Provider(api_key="placeholder")
+
+
 class _PageResource:
     def __init__(self, pages: Dict[str, Dict[str, Any]]):
         self.pages = pages

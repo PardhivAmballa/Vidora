@@ -45,8 +45,9 @@ Convert phrases such as “two hours” into seconds before evaluation. Parse IS
 3. hydrate duration and metadata in batches;
 4. reject inaccessible videos and unknown durations where a hard guarantee is required;
 5. exclude videos longer than the maximum allowed duration;
-6. rank using [[cosine-similarity-tfidf]] and documented secondary signals;
-7. preserve provenance for why each candidate passed or failed.
+6. when a language is requested, prefer `defaultAudioLanguage`; only fall back to `defaultLanguage` when audio-language metadata is absent, and reject conflicting audio metadata;
+7. rank using [[cosine-similarity-tfidf]] and documented secondary signals;
+8. preserve provenance for why each candidate passed or failed.
 
 The planner should never trust unresolved metadata without validation. If there are too few valid candidates, the planner should say so and suggest broadening the topic or relaxing the max length, rather than pretending the entire constraint set is satisfied.
 
@@ -141,6 +142,7 @@ The planner needs tests for:
 - exact target and tolerance boundaries;
 - over-target selections;
 - missing durations;
+- conflicting `defaultLanguage` and `defaultAudioLanguage` values;
 - channel caps;
 - stable ties;
 - quota rejection before execution;

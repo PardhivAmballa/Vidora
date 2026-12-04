@@ -38,7 +38,7 @@ The architecture is divided into clear functional boundaries:
 * **Discovery Handlers (`src/server_discovery.py`):** Validate and execute similar-video and similar-channel discovery (FR-1 and FR-2).
 * **Library Handlers (`src/server_library.py`):** Execute recommendations, library analysis, snapshot comparisons, and session data cleanup (FR-3 and FR-4).
 * **Playlist Handler (`src/server_playlist.py`):** Applies playlist constraints and enforces the proposal digest, expiry, explicit confirmation, and safe write-result handling (FR-5).
-* **YouTube Provider Adapter (`src/provider.py`):** Encapsulates calls to the official YouTube Data API v3, isolating external API mechanics and error handling.
+* **YouTube Provider Adapter (`src/provider.py`):** Encapsulates calls to the official YouTube Data API v3, isolates external API mechanics and error handling, and applies the configurable per-request timeout (`YOUTUBE_API_TIMEOUT_SECONDS`, default 30 seconds).
 * **Metadata Analysis Engine (`src/similarity.py`):** Computes TF-IDF feature matrices and cosine similarity locally over retrieved metadata.
 * **Quota & Cache Service:** Pre-flights API cost estimations against remaining daily budgets and optionally caches responses using SQLite.
 

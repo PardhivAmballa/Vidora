@@ -422,25 +422,21 @@ def handle_tool(name: str, arguments: Dict[str, Any], requester: object) -> list
                     )
                     continue
                 if language is not None:
-                    # Include a video only when its API metadata confirms the language.
+                    # Prefer the audio language; metadata language is only a fallback.
                     requested_language = language.casefold()
-                    observed_languages = [
-                        str(candidate.get(field) or "").casefold()
-                        for field in (
-                            "default_language",
-                            "default_audio_language",
-                            "defaultLanguage",
-                            "defaultAudioLanguage",
-                        )
-                    ]
-                    confirmed_language = any(
-                        observed == requested_language
+                    observed_language = str(
+                        candidate.get("default_audio_language")
+                        or candidate.get("defaultAudioLanguage")
+                        or candidate.get("default_language")
+                        or candidate.get("defaultLanguage")
+                        or ""
+                    ).casefold()
+                    confirmed_language = (
+                        observed_language == requested_language
                         or (
                             "-" not in requested_language
-                            and observed.startswith(requested_language + "-")
+                            and observed_language.startswith(requested_language + "-")
                         )
-                        for observed in observed_languages
-                        if observed
                     )
                     if not confirmed_language:
                         unmet_notes.append(

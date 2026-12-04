@@ -18,6 +18,7 @@ Welcome to the Vidora (YouTube MCP Server) knowledge base.
 - [[stage-2-review|Stage 2 Review]] - design outcomes, problems and lessons
 - [[stage-3-review|Stage 3 Review]] - test and CI results, defects and lessons
 - [[stage-4-review-demo-plan|Stage 4 Review and Demo Plan]] - live demo script, requirement walk-through and release steps
+- [[stage-4-review|Stage 4 Review (2026-12-04)]] - final offline verification and sanitized live tool outcomes
 
 ## Resources
 
@@ -29,6 +30,7 @@ Welcome to the Vidora (YouTube MCP Server) knowledge base.
 
 ### YouTube API, quota, and caching
 - [[youtube-api-quotas|YouTube Data API v3 Quota Economics]]
+- [[youtube-api-timeouts|YouTube API Request Timeouts]]
 - [[quota-concurrency-and-budgeting|Quota Concurrency and Budgeting]]
 - [[sqlite-fixture-caching|SQLite Fixture and Cache Design]]
 - [[sqlite-cache-freshness-and-privacy|SQLite Cache Freshness and Privacy]]

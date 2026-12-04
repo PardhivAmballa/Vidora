@@ -13,6 +13,8 @@ Stage 3 deliverable. Each defect lists how it was found, the fix and the regress
 | D-03 | Unresolved `[[wikilinks]]` in the Second Brain | Low | 2026-11-27 | Fixed | `c09263a`, `c879a0a` | CI step "Validate brain wikilinks" |
 | D-04 | `main` could not import the server: modules it imports were not committed | High | 2026-11-28 | Fixed | `86276c1`, `6438922`, `f0834ca`, `1f249cb` | CI test run imports `src.server`; `tests/test_quota.py`, `tests/test_similarity.py`, `tests/test_provider.py` |
 | D-05 | `python -m src.oauth_auth --authorize` ignored `.env` | Medium | 2026-11-29 | Fixed | D-05 fix (2026-12-02) | `test_cli_authorize_loads_oauth_paths_from_env_file`, `test_cli_env_file_does_not_override_shell_values` |
+| D-06 | YouTube API requests had no configurable transport timeout | Medium | 2026-12-04 | Fixed | — | `test_configured_timeout_is_used_for_api_key_and_oauth_transports`, `test_invalid_configured_request_timeout_is_rejected` |
+| D-07 | Conflicting audio and metadata languages passed the playlist filter | Medium | 2026-12-04 | Fixed | — | `test_language_constraint_rejects_audio_language_conflicting_with_metadata` |
 | N-01 | MCP Inspector shows an error for `prompts/list` | — | 2026-11-29 | Not a defect | — | — |
 
 ## Details
@@ -33,11 +35,13 @@ Stage 3 deliverable. Each defect lists how it was found, the fix and the regress
 - **Regression tests:** `tests/test_server.py::test_playlist_proposal_excludes_shorts_and_ultra_short_clips`, `::test_playlist_early_stop_respects_shorts_and_two_minute_boundary`.
 
 ### D-03: Unresolved `[[wikilinks]]` in the Second Brain
-- **Requirement affected:** SB-1 (notes linked with wikilinks), SK-2.2.
+- **Requirement affected:** SB-1 (notes linked with wikilinks), SK-2.2 (`brain-refine`).
 - **Found by:** the CI brain wikilink check and Obsidian's unresolved-link view.
 - **Symptom:** links such as `[[inbox/]]` and `[[resources/…]]` in `brain/index.md`, `stage-2-design-tracking`, `adr-governance-workflow` and `para-knowledge-management` pointed at no note.
 - **Fix:** links rewritten to note names, and folder references changed to plain text (`c09263a`); index rebuilt and five FR wikilinks replaced with plain IDs (`c879a0a`).
-- **Regression test:** the "### D-04: `main` could not import the server because modules it imports were not committed
+  - **Regression check:** the CI wikilink validation fails when a referenced note is missing.
+
+### D-04: `main` could not import the server because modules it imports were not committed
 - **Requirement affected:** build integrity; TQ-5 (CI must pass).
 - **Found by:** integration audit before committing the quota module.
 - **Symptom:** at `c09263a`, `src/server.py` imported `src.provider`, `src.quota`, `src.similarity` and `src.analytics`, but none of these files were in the repository yet, so the server could not start and the CI test job failed on `main`.
@@ -46,8 +50,6 @@ Stage 3 deliverable. Each defect lists how it was found, the fix and the regress
 - **Regression tests:** the CI test run imports `src.server` on every push, so a missing module fails the build; module tests in `tests/test_quota.py`, `tests/test_similarity.py`, `tests/test_provider.py` and `tests/test_analytics.py`.
 - **Process change:** commit dependencies before or together with the code that imports them.
 
-ssion tests:** `tests/test_quota.py` (18 tests); the CI test run imports `src.server` on every push.
-
 ### D-05: `python -m src.oauth_auth --authorize` ignored `.env`
 - **Requirement affected:** NFR-SEC-3 (users must be able to log in again), README setup instructions.
 - **Found by:** manual testing with the MCP Inspector: tools returned `AUTH_REQUIRED`, and running the documented authorize command failed.
@@ -55,6 +57,20 @@ ssion tests:** `tests/test_quota.py` (18 tests); the CI test run imports `src.se
 - **Cause:** the MCP server and the demo runner load `.env`, but the OAuth CLI did not.
 - **Fix:** `main()` in `src/oauth_auth.py` calls `load_env_file()` before starting the flow; values already set in the shell take precedence (Stage 4 clean-up).
 - **Regression tests:** `tests/test_oauth_auth.py::test_cli_authorize_loads_oauth_paths_from_env_file` (fails without the fix), `::test_cli_env_file_does_not_override_shell_values`. The existing CLI test was made hermetic so it never reads a developer's real `.env`.
+
+### D-06: YouTube API requests had no configurable transport timeout
+- **Requirement affected:** NFR-PERF-1 (bounded, configurable API request timeouts).
+- **Found by:** reviewing the provider transport against the authoritative SRS.
+- **Symptom:** API-key and OAuth calls used the HTTP library's default timeout, so slow or stalled requests were not bounded by Vidora configuration.
+- **Fix:** configure both transports through `YOUTUBE_API_TIMEOUT_SECONDS`, defaulting to 30 seconds, and reject non-positive, non-finite, or malformed values.
+- **Regression tests:** `tests/test_provider_extended.py::test_configured_timeout_is_used_for_api_key_and_oauth_transports`, `::test_invalid_configured_request_timeout_is_rejected`.
+
+### D-07: Conflicting audio and metadata languages passed the playlist filter
+- **Requirement affected:** FR-5.3 (only include candidates whose requested language is confirmed).
+- **Found by:** reviewing the live English playlist preview and checking the selected video's official language metadata.
+- **Symptom:** a candidate with `defaultLanguage=en-GB` and `defaultAudioLanguage=hi` passed an English constraint because the filter accepted any matching language field.
+- **Fix:** when audio-language metadata is present, require it to match the requested language; use the video's default metadata language only when audio language is absent.
+- **Regression test:** `tests/test_server.py::test_language_constraint_rejects_audio_language_conflicting_with_metadata`.
 
 ### N-01: MCP Inspector error for `prompts/list` (not a defect)
 - **Observation:** the Inspector's message log shows `ERROR` for `prompts/list` on connect.

@@ -9,7 +9,7 @@ The test suite checks that Vidora meets the SRS:
 - **Functional:** FR-1 to FR-5 (similar videos, similar channels, recommendations, library analysis, constrained playlists).
 - **Safety and security:** NFR-SAFE-1..3, NFR-SEC-1..6 (confirmation gate, minimum OAuth scopes, no secrets in output, prompt-injection resistance, single-use proposals).
 - **Quota:** BR-4, NFR-PERF-2, TQ-6 (reject before any API call when the budget is insufficient).
-- **Skills:** SK-1 (`video-to-playlist`) and SK-2 (`local-check`, Second Brain skills).
+- **Skills:** SK-1 (`video-to-playlist`) and SK-2.1–2.5 (Second Brain and common skills).
 
 Out of scope: load testing and response-time targets (TBD-4 in the SRS).
 
@@ -33,7 +33,7 @@ Out of scope: load testing and response-time targets (TBD-4 in the SRS).
 | Item | Local run | CI |
 | :--- | :--- | :--- |
 | OS | Windows 11 | Ubuntu (GitHub Actions `ubuntu-latest`) |
-| Python | 3.14.7 (virtual environment `.venv`) | 3.11 |
+| Python | 3.13.1 (final local verification) | 3.11 |
 | Test runner | pytest (config in `pytest.ini`: `pythonpath = .`, `testpaths = tests`) | Same |
 | External services | None for the offline suite; YouTube Data API v3 for the live run only | None on push and pull request |
 
@@ -45,16 +45,16 @@ Out of scope: load testing and response-time targets (TBD-4 in the SRS).
 | `test_duration_parsing.py` | 62 | Unit | FR-5.2, TQ-1 |
 | `test_quota.py` | 18 | Unit | BR-4, NFR-PERF-2, NFR-PERF-3, §6.1 |
 | `test_provider.py` | 5 | Unit | FR-1.1, FR-1.2, FR-1.6, FR-2.1 |
-| `test_provider_extended.py` | 25 | Unit / integration | FR-2, FR-3, FR-5.7, FR-5.8, NFR-SEC-2, TQ-4 |
+| `test_provider_extended.py` | 31 | Unit / integration | FR-2, FR-3, FR-5.7, FR-5.8, NFR-PERF-1, NFR-SEC-2, TQ-4 |
 | `test_analytics.py` | 8 | Unit | FR-3.3, FR-3.4, FR-4.1–4.5 |
 | `test_oauth_auth.py` | 21 | Unit / integration | NFR-SEC-1, NFR-SEC-3, FR-3.6, FR-5.7 |
 | `test_demo_runner.py` | 7 | Unit | Demo tooling, NFR-SEC-2 |
 | `test_placeholder.py` | 5 | Integration | Tool registration, FR-5.6 |
-| `test_server.py` | 129 | Integration | FR-1 to FR-5, NFR-SAFE, NFR-SEC, BR-4 |
+| `test_server.py` | 130 | Integration | FR-1 to FR-5, NFR-SAFE, NFR-SEC, BR-4 |
 | `test_security.py` | 3 | Security | NFR-SAFE-1, NFR-SEC-4, BR-4 |
 | `test_e2e_mcp.py` | 9 | System (MCP stdio) | FR-1 to FR-5, TQ-3, TQ-6 |
 | `test_live_api.py` | 10 (6 live + 4 guard) | Live / guard | TQ-5 |
-| **Total** | **308** | | |
+| **Total** | **315** | | |
 
 ## 5. Test cases
 
@@ -112,6 +112,8 @@ The table lists the key test cases per requirement. Each ID points at a real tes
 | TC-41 | NFR-PERF-3 | `test_server.py::test_similar_channels_cache_does_not_reserve_quota_twice` | Cached repeat request costs no quota |
 | TC-42 | TQ-4 | `test_provider_extended.py::test_api_quota_and_rate_limit_errors_have_distinct_codes` | `QUOTA_EXCEEDED` and `RATE_LIMITED` are distinct |
 | TC-43 | NFR-SEC-4 | `test_server.py::test_unsupported_or_malformed_language_is_rejected_before_quota_or_search` | Invalid language rejected before any quota or search |
+| TC-44 | NFR-PERF-1 | `test_provider_extended.py::test_configured_timeout_is_used_for_api_key_and_oauth_transports`, `::test_invalid_configured_request_timeout_is_rejected` | Both transports use the configured timeout; malformed, non-positive, or non-finite values are rejected |
+| TC-45 | FR-5.3 | `test_server.py::test_language_constraint_rejects_audio_language_conflicting_with_metadata` | Audio language takes precedence over conflicting metadata language |
 
 ### 5.3 Live API (TQ-5)
 
@@ -126,16 +128,18 @@ The table lists the key test cases per requirement. Each ID points at a real tes
 
 ## 6. Execution results
 
-### 6.1 Offline suite (2026-12-02)
+### 6.1 Final offline suite (2026-12-04)
 
-Command: `python -m pytest -q` (Windows 11, Python 3.14.7).
+Commands: `python -m compileall src tests` and `pytest -v` (Windows, Python 3.13.1).
 
 | Result | Count |
 | :--- | ---: |
-| Passed | 302 |
+| Passed | 309 |
 | Failed | 0 |
 | Skipped | 6 (the live tests in `test_live_api.py`; skipped by design without `VIDORA_LIVE_TESTS=1`) |
-| Duration | about 31 s |
+| Duration | 55.09 s |
+
+Bytecode compilation completed successfully. `git diff --check` reported no whitespace errors; it noted LF-to-CRLF conversion warnings in pre-existing Obsidian workspace files.
 
 The same suite runs on every push and pull request in GitHub Actions (`offline-pr-checks` job), together with SKILL.md frontmatter validation, a brain wikilink check and a secret scan.
 
@@ -149,7 +153,24 @@ Command: `VIDORA_LIVE_TESTS=1 VIDORA_LIVE_QUOTA_CAP=500 python -m pytest tests/t
 | Failed | 0 |
 | Quota cap | 500 units, enforced by `test_live_l6_actual_units_stay_within_cap` |
 
-### 6.3 Requirement coverage summary
+### 6.3 Stage 4 live tool verification (2026-12-04)
+
+The sanitized report is `logs/2026-12-04-stage4-live.json` (ignored by Git). These were live calls through Vidora's registered tool handlers and official YouTube Data API v3 provider; MCP stdio protocol behavior is separately covered by the offline system tests.
+
+| Tool / check | Live result |
+| :--- | :--- |
+| `get_similar_videos` for `jNQXAC9IVRw` | Completed; 3 ranked results |
+| `get_similar_videos` for `aqz-KE-bpKQ` | Completed; 3 ranked results |
+| `get_similar_channels` for `@GoogleDevelopers` | Completed; 3 ranked results |
+| `analyse_library` | Completed; 136 items; liked videos, subscriptions and playlist videos available; no previous snapshot existed for comparison |
+| `get_recommendations` | Completed with 0 ranked recommendations from the available collections |
+| `create_constrained_playlist` preview | Awaiting confirmation; no playlist write attempted |
+
+The first live English preview exposed D-07: YouTube returned conflicting language fields for one candidate (`defaultLanguage=en-GB`, `defaultAudioLanguage=hi`), and the previous filter accepted it. The filter now prioritizes audio language; the regression test passed, and a fresh live preview rejected that candidate. The final preview selected 7 videos totaling 89.78 minutes under a 90-minute budget, with 6 constraint notes. The proposal remains unconfirmed.
+
+OAuth was refreshed in memory for the read-only live calls; the saved token file was not written. The report was checked for secret-named fields, credential-shaped strings, and configured secret values; none were found. No playlist creation or account write was performed.
+
+### 6.4 Requirement coverage summary
 
 | Requirement group | Covered by | Status |
 | :--- | :--- | :--- |
@@ -157,18 +178,19 @@ Command: `VIDORA_LIVE_TESTS=1 VIDORA_LIVE_QUOTA_CAP=500 python -m pytest tests/t
 | FR-2 Similar channels | TC-07–10, TC-L3 | Pass |
 | FR-3 Recommendations | TC-11–13 | Pass |
 | FR-4 Library analysis | TC-14–17 | Pass |
-| FR-5 Constrained playlist | TC-18–26, TC-L5 | Pass |
+| FR-5 Constrained playlist | TC-18–26, TC-45, TC-L5 | Pass |
 | NFR-SAFE / NFR-SEC | TC-27–37, TC-43 | Pass |
+| NFR-PERF-1 Request timeout | TC-44 | Pass |
 | BR-4 / NFR-PERF quota and cache | TC-38–42, TC-L6 | Pass |
 
 ## 7. Skill evaluation results (TQ-7)
 
-### 7.1 `local-check` (SK-2.4), run 2026-12-02
+### 7.1 `local-check` (SK-2.4), final run 2026-12-04
 
 | Step | Command | Result |
 | :--- | :--- | :--- |
 | 1. Build | `python -m compileall src tests` and `python -c "import src.server"` | PASS |
-| 2. Test | `python -m pytest -q` | PASS (302 passed, 6 skipped) |
+| 2. Test | `pytest -v` | PASS (309 passed, 6 skipped) |
 | 3. Server start | MCP server started over stdio by `tests/test_e2e_mcp.py` | PASS |
 | 4. Read-only call | `get_similar_videos` over MCP against the fake YouTube backend | PASS |
 | 5. Report | PASS or FAIL printed for each step | PASS |
@@ -179,23 +201,24 @@ The skill's steps map onto tools whose behaviour is verified by tests:
 
 | Skill step | Requirement | Verified by | Result |
 | :--- | :--- | :--- | :--- |
-| 1. Summarise the seed video from metadata | SK-1.1, SK-1.2 | TC-03, TC-L1 | PASS |
-| 2. Find similar videos | SK-1.3 | TC-03, TC-06, TC-L2 | PASS |
-| 3. Propose a constrained playlist | SK-1.3 | TC-18–21, TC-L5 | PASS |
-| 4. Short analysis of the proposal | SK-1.6 | Proposal output fields checked in TC-18 | PASS |
-| 5. Ask for explicit confirmation, then create | SK-1.4, SK-1.5 | TC-22, TC-26–33 | PASS |
-| 6. Report the outcome, including partial results | SK-1.6, FR-5.8 | TC-24 | PASS |
+| 1. Summarise the seed video from metadata | SK-1.1, SK-1.2 | TC-03, TC-L1 | Tool metadata available; agent summary is a manual skill step |
+| 2. Find similar videos | SK-1.3 | TC-03, TC-06, TC-L2 | PASS (tool behaviour) |
+| 3. Propose a constrained playlist | SK-1.3 | TC-18–21, TC-L5 | PASS (tool behaviour) |
+| 4. Short analysis of the proposal | SK-1.6 | Proposal output fields checked in TC-18 | Tool output is checked; agent analysis requires manual evaluation |
+| 5. Ask for explicit confirmation, then create | SK-1.4, SK-1.5 | TC-22, TC-26–33 | PASS (confirmation and write-gate behaviour) |
+| 6. Report the outcome, including partial results | SK-1.6, FR-5.8 | TC-24 | PASS (tool result fields); agent summary requires manual evaluation |
 
-An end-to-end run of the skill inside an MCP client (seed video → proposal → confirmation → created playlist) is part of the Stage 4 live demonstration; see [stage-4-review-demo-plan.md](../brain/projects/stage-4-review-demo-plan.md).
+The Stage 4 live run completed the metadata overview, similarity search, and proposal analysis. It stopped before confirmation and playlist creation because no user approval was given for the exact proposal; see [stage-4-review.md](../brain/projects/stage-4-review.md).
 
-### 7.3 Second Brain skills (SK-2.1–2.3)
+### 7.3 Second Brain and common skills (SK-2.1 to SK-2.5)
 
 | Skill | Check | Result |
 | :--- | :--- | :--- |
-| `brain-ingest`, `brain-refine`, `brain-query` | SKILL.md frontmatter valid (CI step) | PASS |
-| `brain-refine` | Wikilink check across `brain/`: no unresolved links (CI step) | PASS |
-| `brain-ingest` | Every brain change recorded in `brain/log.md` | PASS |
-| `brain-query` | Answered live in the MCP client during the Stage 4 review | Stage 4 |
+| `brain-ingest`, `brain-refine`, `brain-query`, `local-check` | SKILL.md frontmatter valid (CI step) | PASS |
+| `brain-refine` (SK-2.2) | Wikilink check across `brain/`: no unresolved links (CI step) | PASS |
+| `brain-ingest` (SK-2.1) | Every brain change recorded in `brain/log.md` | PASS |
+| `brain-query` (SK-2.3) | Answered why quota is rejected before API calls using `[[quota-concurrency-and-budgeting]]` and `[[youtube-api-quotas]]` | PASS (Stage 4 review) |
+| All skills (SK-2.5) | Stored as Agent Skills format `SKILL.md` files | PASS |
 
 ## 8. How to reproduce
 

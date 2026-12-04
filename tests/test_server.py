@@ -1928,6 +1928,48 @@ def test_language_name_english_selects_en_codes_and_excludes_others():
         )
 
 
+def test_language_constraint_rejects_audio_language_conflicting_with_metadata():
+    catalog = _language_catalog() + [
+        _video(4, 600, language="en-GB", audio_language="hi"),
+    ]
+    data, _ = _propose(
+        _LanguageCatalogProvider(catalog),
+        {
+            "topic": "Machine Learning for Beginners",
+            "total_duration_minutes": 60,
+            "language": "en",
+        },
+    )
+
+    assert "cat00000004" not in {
+        item["video_id"] for item in data["proposal"]["selected_videos"]
+    }
+    assert (
+        "Excluded cat00000004 because language 'en' could not be confirmed."
+        in data["proposal"]["constraint_notes"]
+    )
+
+
+def test_language_constraint_rejects_audio_language_conflicting_with_metadata():
+    catalog = _language_catalog() + [_video(4, 600, language="en-GB", audio_language="hi")]
+    data, _ = _propose(
+    _LanguageCatalogProvider(catalog),
+    {
+        "topic": "Machine Learning for Beginners",
+        "total_duration_minutes": 60,
+        "language": "en",
+    },
+    )
+
+    assert "cat00000004" not in {
+    item["video_id"] for item in data["proposal"]["selected_videos"]
+    }
+    assert (
+    "Excluded cat00000004 because language 'en' could not be confirmed."
+    in data["proposal"]["constraint_notes"]
+    )
+
+
 @pytest.mark.parametrize("value", ["English", "english", "EN", " en "])
 def test_language_names_and_codes_give_the_same_proposal(value):
     arguments = {"topic": "Machine Learning", "total_duration_minutes": 60}

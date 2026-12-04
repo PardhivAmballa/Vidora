@@ -154,6 +154,7 @@ Vidora/
 │   ├── server_library.py
 │   ├── server_playlist.py
 │   ├── demo_runner.py
+│   ├── env_file.py
 │   ├── provider.py
 │   ├── oauth_auth.py
 │   ├── analytics.py
@@ -191,32 +192,43 @@ Vidora/
 │   ├── inbox.md
 │   ├── log.md
 │   ├── projects/
+│   │   ├── stage-2-review.md
+│   │   ├── stage-3-review.md
+│   │   ├── stage-4-review-demo-plan.md
+│   │   └── stage-4-review.md
 │   └── resources/
-│       ├── quota-concurrency-and-budgeting.md
-│       ├── sqlite-cache-freshness-and-privacy.md
-│       ├── sqlite-fixture-caching.md
-│       ├── youtube-api-quotas.md
-│       ├── oauth2-token-lifecycle.md
+│       ├── adr-governance-workflow.md
 │       ├── cosine-similarity-tfidf.md
+│       ├── github-actions-ci-setup.md
+│       ├── mcp-protocol-architecture.md
 │       ├── metadata-tfidf-similarity-and-constraints.md
+│       ├── oauth2-token-lifecycle.md
+│       ├── para-knowledge-management.md
 │       ├── playlist-confirmation-and-idempotency.md
 │       ├── playlist-constraint-algorithm.md
 │       ├── prompt-injection-defense.md
-│       ├── para-knowledge-management.md
-│       ├── adr-governance-workflow.md
-│       └── github-actions-ci-setup.md
+│       ├── quota-concurrency-and-budgeting.md
+│       ├── sqlite-cache-freshness-and-privacy.md
+│       ├── sqlite-fixture-caching.md
+│       ├── youtube-api-timeouts.md
+│       ├── youtube-api-quotas.md
 │
 ├── tests/
-│   ├── test_server.py
+│   ├── _e2e_fake_youtube.py
+│   ├── _e2e_server.py
+│   ├── test_analytics.py
 │   ├── test_demo_runner.py
+│   ├── test_duration_parsing.py
+│   ├── test_e2e_mcp.py
+│   ├── test_live_api.py
+│   ├── test_oauth_auth.py
+│   ├── test_placeholder.py
 │   ├── test_provider.py
 │   ├── test_provider_extended.py
-│   ├── test_oauth_auth.py
-│   ├── test_analytics.py
 │   ├── test_quota.py
-│   ├── test_similarity.py
 │   ├── test_security.py
-│   └── test_placeholder.py
+│   ├── test_similarity.py
+│   ├── test_server.py
 │
 ├── logs/
 │   └── Generated JSON demo reports (git-ignored)
@@ -358,6 +370,7 @@ Configure the following values:
 
 ```dotenv
 YOUTUBE_API_KEY=your_youtube_data_api_v3_key
+YOUTUBE_API_TIMEOUT_SECONDS=30
 GOOGLE_OAUTH_CLIENT_SECRETS_FILE=C:\path\to\your\desktop-oauth-client.json
 GOOGLE_OAUTH_TOKEN_FILE=C:\Users\you\AppData\Local\Vidora\oauth-token.json
 VIDORA_SQLITE_PATH=C:\Users\you\AppData\Local\Vidora\vidora.sqlite
@@ -366,11 +379,12 @@ VIDORA_SQLITE_PATH=C:\Users\you\AppData\Local\Vidora\vidora.sqlite
 **Important configuration notes:**
 
 - `YOUTUBE_API_KEY` is used for public YouTube Data API discovery.
+- `YOUTUBE_API_TIMEOUT_SECONDS` sets the positive finite per-request timeout in seconds; it defaults to `30`.
 - `GOOGLE_OAUTH_CLIENT_SECRETS_FILE` points to the downloaded Google OAuth Desktop-app client credentials.
 - `GOOGLE_OAUTH_TOKEN_FILE` specifies where OAuth tokens are stored.
 - `VIDORA_SQLITE_PATH` optionally specifies the SQLite database location.
 
-`.env` is a private local template. The Python MCP server does not automatically load it. Ensure the required variables are present in the environment of the process launching Vidora. The demo runner explicitly loads `.env` when it starts.
+`.env` is a private local configuration file. `python -m src.server`, the OAuth CLI, and the demo runner load the repository-root `.env` when present; non-empty values already set in the process environment take precedence.
 
 Never commit `.env`, OAuth credentials, tokens, or real user data.
 

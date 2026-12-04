@@ -6,6 +6,7 @@ Isolates external API calls, normalizes metadata, and handles errors safely.
 from abc import ABC, abstractmethod
 import json
 import logging
+import math
 import os
 import re
 import socket
@@ -180,6 +181,9 @@ class BaseYouTubeProvider(ABC):
 class YouTubeDataAPIV3Provider(BaseYouTubeProvider):
     """Official YouTube Data API v3 adapter using google-api-python-client."""
 
+    requests_sent: int
+    units_sent: int
+    DEFAULT_REQUEST_TIMEOUT_SECONDS = 30.0
     AUTH_REQUIRED_MESSAGE = (
         "OAuth authorization is missing, expired, or revoked. Please re-authorize."
     )
@@ -197,7 +201,27 @@ class YouTubeDataAPIV3Provider(BaseYouTubeProvider):
         client: Optional[Any] = None,
         oauth_credentials: Optional[Any] = None,
         read_retries: int = 2,
+        request_timeout_seconds: Optional[float] = None,
     ):
+        timeout_value: Any = (
+            request_timeout_seconds
+            if request_timeout_seconds is not None
+            else os.getenv(
+                "YOUTUBE_API_TIMEOUT_SECONDS",
+                str(self.DEFAULT_REQUEST_TIMEOUT_SECONDS),
+            )
+        )
+        try:
+            parsed_timeout = float(timeout_value)
+        except (OverflowError, TypeError, ValueError) as exc:
+            raise ValueError(
+                "YOUTUBE_API_TIMEOUT_SECONDS must be a positive finite number of seconds."
+            ) from exc
+        if not math.isfinite(parsed_timeout) or parsed_timeout <= 0:
+            raise ValueError(
+                "YOUTUBE_API_TIMEOUT_SECONDS must be a positive finite number of seconds."
+            )
+
         self.api_key = api_key or os.getenv("YOUTUBE_API_KEY")
         self._injected_client = client is not None
         self._client = client
@@ -206,8 +230,15 @@ class YouTubeDataAPIV3Provider(BaseYouTubeProvider):
         self._user_client_write: Optional[Any] = None
         self.oauth_credentials = oauth_credentials
         self._read_retries = max(0, int(read_retries))
+        self.request_timeout_seconds = parsed_timeout
         self.requests_sent = 0
         self.units_sent = 0
+
+    def _new_http_transport(self) -> Any:
+        """Create an HTTP transport that stops requests after the configured timeout."""
+        import httplib2
+
+        return httplib2.Http(timeout=self.request_timeout_seconds)
 
     def _get_client(self) -> Any:
         """Return the API-key client, building it on first use; raise if no key is configured."""
@@ -224,7 +255,12 @@ class YouTubeDataAPIV3Provider(BaseYouTubeProvider):
         try:
             from googleapiclient.discovery import build
 
-            self._api_client = build("youtube", "v3", developerKey=self.api_key)
+            self._api_client = build(
+                "youtube",
+                "v3",
+                developerKey=self.api_key,
+                http=self._new_http_transport(),
+            )
             return self._api_client
         except Exception as exc:
             logger.error("Failed to initialize YouTube API client: %s", type(exc).__name__)
@@ -459,8 +495,16 @@ class YouTubeDataAPIV3Provider(BaseYouTubeProvider):
                 return cached
 
             from googleapiclient.discovery import build
+            from google.auth.credentials import Credentials as GoogleCredentials
 
-            user_client = build("youtube", "v3", credentials=credentials)
+            if isinstance(credentials, GoogleCredentials):
+                from google_auth_httplib2 import AuthorizedHttp
+
+                user_http = AuthorizedHttp(credentials, http=self._new_http_transport())
+                user_client = build("youtube", "v3", http=user_http)
+            else:
+                # Keep injected/legacy credential doubles supported in offline tests.
+                user_client = build("youtube", "v3", credentials=credentials)
             if write:
                 self._user_client_write = user_client
             else:
